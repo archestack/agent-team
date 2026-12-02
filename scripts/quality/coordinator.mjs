@@ -39,6 +39,18 @@ const START_TIMEOUT_MS = 15 * 60e3; // the supervisor's gate runs the selftest a
 const Q = join(ROOT, 'scripts/quality');
 const TICK_DIR = () => process.env.TICK_STATE || join(homedir(), '.local/state/archestack-hq/tick');
 const offline = () => process.env.QUALITY_OFFLINE === '1';
+
+/** Sync the engine to archestack/agent-team (scripts/public-sync.mjs --push) at most every PUBLIC_SYNC_H; the result is a channel on the board. */
+const PUBLIC_SYNC_H = 6;
+function publicSync(nowMs) {
+  if (nowMs - Number(cursor('public-sync:at') ?? 0) < PUBLIC_SYNC_H * 36e5) return;
+  cursor('public-sync:at', nowMs);
+  const r = spawnSync('node', [join(ROOT, 'scripts/public-sync.mjs'), '--push'], { encoding: 'utf8', timeout: 300e3 });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+  const why = out.split('\n').find((l) => /^(LEAK|SYNTAX)|Error|no clone/.test(l)) ?? `exit ${r.status}`;
+  note('public-sync', r.status === 0 ? { ok: true, detail: /pushed: \w+/.exec(out)?.[0] ?? 'no change' } : { ok: false, error: why.slice(0, 160) }, nowMs);
+  log(`public sync: ${r.status === 0 ? (/pushed: \w+/.exec(out)?.[0] ?? 'no change') : `refused: ${why.slice(0, 160)}`}`);
+}
 const log = (m) => { try { mkdirSync(TICK_DIR(), { recursive: true }); appendFileSync(join(TICK_DIR(), 'coordinator.log'), `[${new Date().toISOString()}] ${m}\n`); } catch { /* no state folder */ } };
 
 // Slot work per routine: the weekly scout is research and waits behind everything else.
@@ -481,6 +493,8 @@ export async function dispatch({ dry = false, nowMs = Date.now() } = {}) {
     const fresh = (await step('run log', () => importRunRows())) ?? [];
     await step('qa handoff', () => { for (const q of qaHandoff(fresh)) { const id = enqueue({ routine: q.routine, reason: q.reason, priority: 2 }, nowMs); log(`qa handoff: ${q.reason} -> ${q.routine} (job #${id})`); } });
     await step('lead', () => leadStep(fresh, nowMs, routines.some((r) => r.id === LEAD)));
+    // the public engine repo (ADR 0014): every 6 h, from this clone (main), rewritten and scanned; a leak or syntax finding commits nothing
+    if (!offline()) await step('public sync', () => publicSync(nowMs));
     // the running sessions' conversations into hq.db (sessions.mjs), at most every 5 min: a transcript is read whole
     await step('sessions', () => { if (nowMs - Number(cursor('sessions:refreshed') ?? 0) >= 5 * 60e3) { refreshRunning(); cursor('sessions:refreshed', nowMs); } });
   } else ended.length = 0;

@@ -2233,6 +2233,14 @@ cover('verify-lock.mjs');
 }
 
 {
+  // 2026-12-02 (ADR 0014): the coordinator syncs the public engine repo at most every 6 h, online only, and shows the result as a channel
+  const src = readFileSync(join(Q, 'coordinator.mjs'), 'utf8');
+  ok('public sync: the coordinator runs scripts/public-sync.mjs --push from its own clone at most every PUBLIC_SYNC_H hours, never offline, and notes the result as the public-sync channel',
+    /if \(!offline\(\)\) await step\('public sync', \(\) => publicSync\(nowMs\)\)/.test(src) && /const PUBLIC_SYNC_H = 6;/.test(src)
+    && /cursor\('public-sync:at'\) \?\? 0\) < PUBLIC_SYNC_H \* 36e5\) return;/.test(src) && /join\(ROOT, 'scripts\/public-sync\.mjs'\), '--push'/.test(src) && /note\('public-sync', r\.status === 0/.test(src), '');
+}
+
+{
   // 2026-11-30: the box went off the network, only the owner could switch it back on, and the probe key held the hour: a shift an hour for 10 h
   const { probeEvent } = await import(join(Q, 'coordinator.mjs'));
   const bad = (at, err = 'HTTP 530') => ({ at, ok: false, failing: [`umami (tracker host, build-box tunnel): ${err}`] });
