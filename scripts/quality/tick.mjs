@@ -125,8 +125,8 @@ save();
 // Close finished runs; kill the ones past the timeout (their process group: the agent and what it spawned).
 for (const r of state.runs) {
   if (r.status !== 'running') continue;
-  // Show the run in the desktop app's session list (an import of the transcript, no tokens). Also for a run that ended within one tick.
-  if (!r.shown && !dry) { try { execFileSync('open', ['-g', `claude://resume?session=${r.sessionId}`]); r.shown = true; } catch { /* app not running */ } }
+  // No import into the desktop app (2026-12-02, as FN hq): every session is a row in hq.db (sessions.mjs) and on the board's Sessions
+  // page, and a routine session opened in the app's sidebar on every run.
   if (!alive(r.pid)) { r.status = 'done'; r.endedAt = new Date().toISOString(); continue; }
   const age = (Date.now() - Date.parse(r.startedAt)) / 60000;
   if (age >= timeoutMin && !dry) {

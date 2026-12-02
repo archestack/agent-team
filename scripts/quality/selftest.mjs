@@ -1665,6 +1665,15 @@ cover('lead.mjs');
     Ld.signals({ runs: [1, 2, 3, 4, 5].map((h) => run(h, 'found: a · did: b · Advanced: E2')) }, now).length === 0 && Ld.signals({}, now).length === 0
     && !Ld.signals({ jobs: state.jobs, assignments: [{ id: 'A-1', to: 'shift', status: 'open', priority: 1 }] }, now).some((x) => x.key === 'empty-queue'));
 
+  { // job #284 (2026-12-02): a cost:lead signal started a lead session that cost what the signal complains of
+    const seenC = { hash: 'x', keys: [], at: now - 4 * 36e5 };
+    const c1 = Ld.leadTrigger({ signals: [{ kind: 'COST', key: 'cost:lead' }], last: seenC, runsSince: 0, nowMs: now });
+    const c2 = Ld.leadTrigger({ signals: [{ kind: 'COST', key: 'cost:lead' }, { kind: 'PR', key: 'pr:#99' }], last: seenC, runsSince: 0, nowMs: now });
+    const c3 = Ld.leadTrigger({ signals: [{ kind: 'COST', key: 'cost:shift' }], last: seenC, runsSince: 0, nowMs: now });
+    ok('lead trigger: a fresh cost:lead alone never starts a lead session (the 3 h review reads it); with another fresh key, or cost of another routine, it does',
+      !c1.fire && c2.fire && !/cost:lead/.test(c2.why) && c3.fire, JSON.stringify({ c1, c2, c3 }));
+  }
+
   const t0 = Ld.leadTrigger({ signals: [], last: null, runsSince: 99, nowMs: now });
   const t1 = Ld.leadTrigger({ signals: sg, last: null, runsSince: 0, nowMs: now });
   const seen = { hash: t1.hash, keys, at: now - 4 * 36e5 };
@@ -2233,11 +2242,35 @@ cover('verify-lock.mjs');
 }
 
 {
+  // 2026-12-02: the Sessions page of the web board: a small list with the agents flow, each conversation pushed once, keys masked
+  const S = join(T, 'ssboard'); mkdirSync(S, { recursive: true });
+  const r = spawnSync('node', ['--input-type=module', '-e', `const q = await import(${JSON.stringify(join(Q, 'queue.mjs'))}); const s = await import(${JSON.stringify(join(Q, 'sessions.mjs'))}); const h = await import(${JSON.stringify(join(Q, 'hqdb.mjs'))});
+    const key = 'gh' + 'p_' + 'a'.repeat(36);
+    for (let i = 0; i < 70; i++) { const j = q.enqueue({ routine: 'shift', reason: 'redo R-20261202-' + i + ' token=' + key + ' ' + 'x'.repeat(300) }); q.begin(j, 'abcdef' + String(i).padStart(2, '0') + '-0000'); q.finish(j, { result: 'done' }); }
+    const list = s.boardList();
+    const todo = s.toPush(); h.cursor('board:session:' + todo[0], 'x');
+    console.log(JSON.stringify({ n: list.length, bytes: JSON.stringify(list).length, leak: JSON.stringify(list).includes(key), masked: list[0].reason.includes('token=[hidden]'), todo: todo.length, after: s.toPush().length,
+      red: s.redact('Bearer ' + 'sk-' + 'ant-abcdefghijkl and password: hunter2 and ' + 'f'.repeat(40)), detail: s.boardDetail(todo[1])?.messages.length }));`],
+  { encoding: 'utf8', env: { ...process.env, HQ_DB: join(S, 'hq.db'), HQ_TRANSCRIPTS: join(S, 'none'), AGENT_TEAM_QUALITY: join(S, 'q') } });
+  let o; try { o = JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { o = { error: (r.stdout + r.stderr).slice(-400) }; }
+  ok('sessions board: the list carries the latest 60 sessions, small enough for the flow push, with every key-shaped string masked',
+    o.n === 60 && o.bytes < 40000 && o.leak === false && o.masked === true && !/sk-ant-a|hunter2|f{40}/.test(o.red ?? 'sk-ant-a'), JSON.stringify(o));
+  ok('sessions board: each ended session is owed to the board once (a pushed one leaves toPush); a session with no transcript still has a detail',
+    o.todo === 70 && o.after === 69 && o.detail === 0, JSON.stringify(o));
+}
+
+{
   // 2026-12-02 (ADR 0014): the coordinator syncs the public engine repo at most every 6 h, online only, and shows the result as a channel
   const src = readFileSync(join(Q, 'coordinator.mjs'), 'utf8');
   ok('public sync: the coordinator runs scripts/public-sync.mjs --push from its own clone at most every PUBLIC_SYNC_H hours, never offline, and notes the result as the public-sync channel',
     /if \(!offline\(\)\) await step\('public sync', \(\) => publicSync\(nowMs\)\)/.test(src) && /const PUBLIC_SYNC_H = 6;/.test(src)
     && /cursor\('public-sync:at'\) \?\? 0\) < PUBLIC_SYNC_H \* 36e5\) return;/.test(src) && /join\(ROOT, 'scripts\/public-sync\.mjs'\), '--push'/.test(src) && /note\('public-sync', r\.status === 0/.test(src), '');
+}
+
+{
+  // 2026-12-02: routine sessions are no longer imported into the desktop app; the board's Sessions page and hq.db show them
+  const src = readFileSync(join(Q, 'tick.mjs'), 'utf8');
+  ok('tick: no routine session is opened in the desktop app (no claude://resume import)', !/claude:\/\/resume/.test(src), '');
 }
 
 {

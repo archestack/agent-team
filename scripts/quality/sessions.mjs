@@ -164,3 +164,27 @@ export function backfill() {
   }
   return n;
 }
+
+// ---------- the web board (ops.archestack.com, Sessions page) ----------
+// The board is behind a password, but a transcript can still quote a key a command printed: mask anything key-shaped before it leaves.
+const KEYISH = /\b(ghp_|github_pat_|gho_|sk-ant-|sk-|xox[abp]-|AKIA|eyJ)[\w.-]{8,}|\b[A-Fa-f0-9]{40,}\b|((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)\S+/gi;
+export const redact = (s) => String(s ?? '').replace(KEYISH, (m, _p, kv) => (kv ? `${kv}[hidden]` : '[hidden]'));
+export const BOARD_SESSIONS = 60;
+/** The latest sessions as the board's list shows them (pushed with the agents flow, one KV write). Small: the flow's cap is 64 KB. */
+export function boardList(limit = BOARD_SESSIONS) {
+  return list({ limit }).map((s) => ({ id: s.id, routine: s.routine, status: s.status, reason: redact(s.reason ?? '').slice(0, 160),
+    result: redact(s.result ?? '').slice(0, 80) || null, at: s.started_at ?? s.created_at, end: s.ended_at, tasks: s.tasks.slice(0, 6), msgs: s.messages }));
+}
+export const BOARD_MSGS = 160; export const BOARD_TEXT = 1500;
+/** One session for the board's drawer: its last BOARD_MSGS messages, each clipped, keys masked. */
+export function boardDetail(id) {
+  const d = detail(id);
+  if (!d) return null;
+  const msgs = d.messages.slice(-BOARD_MSGS);
+  return { id: d.id, routine: d.routine, status: d.status, reason: redact(d.reason), result: redact(d.result), at: d.started_at ?? d.created_at, end: d.ended_at,
+    tasks: d.tasks, prompt: redact(d.prompt ?? '').slice(0, 3000), dropped: d.messages.length - msgs.length,
+    messages: msgs.map((m) => ({ r: m.role, k: m.kind, t: redact(m.text).slice(0, BOARD_TEXT), at: m.at })) };
+}
+/** Ended sessions whose conversation the board does not have yet, newest first (ended within `hours`). */
+export const toPush = (hours = 48, nowMs = Date.now()) => (db(), all(`SELECT s.id FROM sessions s WHERE s.ended_at >= ? AND s.status NOT IN ('in-queue', 'pending', 'in-process')
+  AND NOT EXISTS (SELECT 1 FROM cursors c WHERE c.name = 'board:session:' || s.id) ORDER BY s.ended_at DESC`, new Date(nowMs - hours * 36e5).toISOString()).map((r) => r.id));

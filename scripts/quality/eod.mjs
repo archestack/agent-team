@@ -5,6 +5,8 @@
 //   eod.mjs facts          print today's facts: done, decide, stuck, risks, expectations moved
 //   eod.mjs send -         read the message from stdin (at most 12 lines, 1500 chars), comment on the pinned issue, then mark
 //   eod.mjs mark "<line>"  record that today's digest went out (eod.jsonl), which ends the day's job
+//   eod.mjs auto           model-free fallback (coordinator, every 30 min): at 21:00 or later, when the digest is still due, post the
+//                          facts squeezed to 12 lines, marked auto:true (none went out 12-01: the supervisor's budget ran out first, R-20261130-8)
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appendJsonl, args, gh, local, p, readJsonl, ROOT } from './lib.mjs';
@@ -44,6 +46,29 @@ export function due({ day, hour, runs, sent }) {
   return runs.some((r) => dayOf(r.at) === day && r.routine !== 'supervisor' && r.result !== 'no-change');
 }
 
+/** Pure: the facts text squeezed to the send limits (at most 12 lines, 1500 chars), for the no-model fallback. */
+export function autoDigest(text) {
+  const out = ['(auto: facts only, the supervisor did not send today\'s digest)'];
+  const cap = { Done: 4, Decide: 4, Stuck: 1, Risks: 2 };
+  let head = '';
+  for (const l of String(text).split('\n')) {
+    if (!l.trim() || l.startsWith('# ')) continue;
+    if (l.startsWith('## ')) { head = l.slice(3).replace(/\s*\(.*\)$/, ''); continue; }
+    if (/^- (nothing|none seen)/.test(l) || !(cap[head] > 0)) continue;
+    cap[head] -= 1;
+    out.push(`${head}: ${short(l.replace(/^- /, ''), 130)}`);
+  }
+  const lines = out.slice(0, 12);
+  while (lines.join('\n').length > 1500) lines.pop();
+  return lines.join('\n');
+}
+
+const postStatus = (day, msg) => {
+  const title = '[Agent-Team] Status';
+  const n = gh(['issue', 'list', '-R', 'your-org/ops', '--state', 'open', '--search', `"${title}" in:title`, '--json', 'number,title', '-q', `.[] | select(.title == "${title}") | .number`])?.trim().split('\n')[0];
+  return Boolean(n) && gh(['issue', 'comment', n, '-R', 'your-org/ops', '--body', `**End of day ${day}**\n\n${msg}`]) !== null;
+};
+
 const collect = () => {
   const { day } = local();
   const ht = existsSync(join(ROOT, 'HUMAN-TASKS.md')) ? readFileSync(join(ROOT, 'HUMAN-TASKS.md'), 'utf8').split('\n').filter((l) => /^[-*] /.test(l)).slice(0, 3) : [];
@@ -68,14 +93,18 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
     if (cmd === 'send') {
       msg = readFileSync(0, 'utf8').trim();
       if (!msg || msg.split('\n').length > 12 || msg.length > 1500) { console.error('eod: the message must be 1 to 12 lines and at most 1500 characters'); process.exit(2); }
-      const title = '[Agent-Team] Status';
-      const n = gh(['issue', 'list', '-R', 'your-org/ops', '--state', 'open', '--search', `"${title}" in:title`, '--json', 'number,title', '-q', `.[] | select(.title == "${title}") | .number`])?.trim().split('\n')[0];
-      if (!n || gh(['issue', 'comment', n, '-R', 'your-org/ops', '--body', `**End of day ${day}**\n\n${msg}`]) === null) { console.error('eod: could not post to the pinned status issue; the digest stays due'); process.exit(1); }
+      if (!postStatus(day, msg)) { console.error('eod: could not post to the pinned status issue; the digest stays due'); process.exit(1); }
     } else msg = o._[1] ?? '';
     appendJsonl('eod.jsonl', { day, line: short(msg.split('\n')[0], 120) });
     console.log(`eod: ${cmd === 'send' ? 'posted and ' : ''}marked ${day}`);
+  } else if (cmd === 'auto') {
+    if (hour < 21 || !due({ day, hour, runs: readJsonl('runs.jsonl'), sent: readJsonl('eod.jsonl') })) process.exit(0);
+    const msg = autoDigest(facts(collect()).text);
+    if (!postStatus(day, msg)) { console.error('eod: auto digest could not post; retry next round'); process.exit(1); }
+    appendJsonl('eod.jsonl', { day, auto: true, line: short(msg.split('\n')[1] ?? msg, 120) });
+    console.log(`eod: auto digest posted for ${day}`);
   } else {
-    console.error('usage: eod.mjs due | facts | send - | mark "<line>"');
+    console.error('usage: eod.mjs due | facts | send - | mark "<line>" | auto');
     process.exit(2);
   }
 }

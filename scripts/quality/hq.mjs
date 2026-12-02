@@ -7,6 +7,7 @@
 //   claim KEY [NOTE] / release KEY   the gate's own claim and unclaim (agent-team-gate.sh), then the mirror is refreshed
 //   sessions [N] [--status S] [--task KEY]   the latest sessions (queued, running, ended) with status and task ids (sessions.mjs)
 //   session ID      one session: why it was owed, its status, task ids and the condensed conversation
+//   sessions --json     the latest 60 as the web board gets them (ops board snapshot)
 //   sessions backfill   fill the history from the jobs table (every job that ran kept its session id)
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -30,6 +31,7 @@ if (cmd === 'claim' || cmd === 'release') {
 }
 if (cmd === 'sessions') {
   if (a[0] === 'backfill') { console.log(`${sessions.backfill()} session(s) added from the jobs table`); process.exit(0); }
+  if (a.includes('--json')) { console.log(JSON.stringify(sessions.boardList())); process.exit(0); } // what the web board's Sessions page shows
   const opt = (k) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : null; };
   const rows = sessions.list({ limit: Number(a.find((x) => /^\d+$/.test(x))) || 20, status: opt('--status'), task: opt('--task') });
   for (const x of rows) console.log(`${x.status.padEnd(10)} ${x.routine.padEnd(24)} ${local(x.started_at ?? x.created_at)}  ${x.tasks.join(',') || '-'}  ${x.messages} msg  ${x.id}  ${(x.reason ?? '').slice(0, 80)}`);

@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { LOCKS, ROOT, STATE, readJsonl } from './lib.mjs';
 import { cursor, firstTime, forget } from './hqdb.mjs';
 import { begin, defer, dueJobs, enqueue, finish, jobs, limitUntil, noteLimit, prune } from './queue.mjs';
-import { refreshRunning } from './sessions.mjs';
+import { boardDetail, boardList, refreshRunning, toPush } from './sessions.mjs';
 import { importRunRows, mirrorClaims, newlyDown, note, snapshot, tracked } from './board.mjs';
 import { assertIndependent, flow, QA_ONLY, qaHandoff, reviewerOf } from './agents.mjs';
 import { assignAdd, assignEndJob, assignments, foldIdeas, gather, greenPrs, ideaRecord, ideaWork, leadTrigger, moneyWork, openAssignments, orphans, outcomeTable, signals, steady, TOKEN_BUDGET, workIds, workOffer } from './lead.mjs';
@@ -476,6 +476,22 @@ async function pushBoard(f, nowMs) {
   }).catch((e) => log(`board push: ${e.message}`));
 }
 
+/** Each ended session's conversation to the board once (POST /api/session, KV keeps it 14 days), at most SESSION_PUSHES a tick. */
+export const SESSION_PUSHES = 6;
+async function pushSessions() {
+  const envText = existsSync(join(ROOT, '.env')) ? readFileSync(join(ROOT, '.env'), 'utf8') : '';
+  const val = (k) => process.env[k] ?? new RegExp(`^${k}=["']?([^"'\\n]+)`, 'm').exec(envText)?.[1] ?? '';
+  const url = val('OPS_BOARD_URL'); const password = val('OPS_BOARD_PASSWORD');
+  if (!url || !password) return;
+  for (const id of toPush().slice(0, SESSION_PUSHES)) {
+    const d = boardDetail(id);
+    if (!d) { cursor(`board:session:${id}`, 'gone'); continue; }
+    const res = await fetch(new URL('/api/session', url), { method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`mac:${password}`).toString('base64')}`, 'Content-Type': 'application/json', 'X-Ops': '1' }, body: JSON.stringify(d), signal: AbortSignal.timeout(15e3) }).catch((e) => ({ ok: false, status: e.message }));
+    if (!res.ok) { log(`session push ${id.slice(0, 8)}: ${res.status}`); return; } // the next tick tries again
+    cursor(`board:session:${id}`, new Date().toISOString());
+  }
+}
+
 /** One coordinator tick. */
 export async function dispatch({ dry = false, nowMs = Date.now() } = {}) {
   // the lead joins the table once the registry (agents.mjs, Tier B) gives it a reviewer: this file may merge before that entry does
@@ -548,7 +564,10 @@ export async function dispatch({ dry = false, nowMs = Date.now() } = {}) {
       if (!offline()) spawnSync('osascript', ['-e', `display notification ${JSON.stringify(text.slice(0, 160))} with title "Archestack agents"`], { timeout: 10e3 });
     }
     if (every('prune', 24 * 60, nowMs)) prune();
-    if (!offline()) await pushBoard(flow(snapshot(Date.now())), nowMs);
+    // E4 backstop: the model-free digest when the supervisor's did not go out by 21:00 (R-20261130-8).
+    if (!offline() && every('eod-auto', 30, nowMs)) spawnSync('node', [join(Q, 'eod.mjs'), 'auto'], { encoding: 'utf8', timeout: 90e3 });
+    if (!offline()) await pushBoard({ ...flow(snapshot(Date.now())), sessions: (() => { try { return boardList(); } catch { return []; } })() }, nowMs);
+    if (!offline()) await pushSessions();
   });
   return { started, deferred };
 }

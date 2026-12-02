@@ -326,7 +326,8 @@ export function leadTrigger({ signals: sigs = [], last = null, runsSince = 0, no
   const review = tight && runsSince >= 1 && last?.at && nowMs - last.at >= REVIEW_EVERY_H * H ? { fire: true, hash, why: `review of the last ${REVIEW_H} h (${runsSince} runs, ${sigs.length} signal(s))` } : null;
   if (!sigs.length) return review ?? { fire: false, hash, why: 'no signal' };
   if (last?.at && nowMs - last.at < LEAD_GAP_MIN * 60e3) return { fire: false, hash, why: `a lead job was owed under ${LEAD_GAP_MIN} min ago` };
-  const fresh = sigs.filter((s) => !(last?.keys ?? []).includes(s.key));
+  // cost:lead never starts a lead session by itself: one would cost what the signal complains of (job #284, 2026-12-02); the 3 h review reads it
+  const fresh = sigs.filter((s) => !(last?.keys ?? []).includes(s.key) && s.key !== 'cost:lead');
   if (hash !== (last?.hash ?? '') && fresh.length) return { fire: true, hash, why: `signals: ${fresh.slice(0, 3).map((s) => s.key).join(', ')}${fresh.length > 3 ? ` +${fresh.length - 3}` : ''}` };
   if (review) return review;
   if (runsSince >= LEAD_EVERY_RUNS) return { fire: true, hash, why: `${runsSince} runs since the last lead, still stuck: ${sigs.slice(0, 2).map((s) => s.key).join(', ')}` };
