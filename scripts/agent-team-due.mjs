@@ -5,6 +5,9 @@
 //   node scripts/agent-team-due.mjs           → the same, read-only (nothing recorded)
 //   node scripts/agent-team-due.mjs take --lean → the same, but only duties marked `lean: true`
 //                                               (by hand only: no LEAN shifts since 2026-11-12)
+//   node scripts/agent-team-due.mjs take <id> → takes that duty when it is due (the coordinator's job names it), else the first due
+//   node scripts/agent-team-due.mjs all       → read-only: one "DUE <id> <last run, ISO, or never>" line for EVERY duty due now, or
+//                                               "NONE" (the coordinator offers each one: the first due duty must not hide the rest)
 //   node scripts/agent-team-due.mjs done <id> → records a run by hand
 // Times are the Mac's local time. One plain command, so an unattended run never stops on a prompt.
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync, existsSync } from 'node:fs';
@@ -78,9 +81,16 @@ if (cmd === 'done') {
   if (!duties.some((d) => d.id === id)) throw new Error(`unknown duty: ${id}`);
   record(id);
   console.log(`recorded ${id}`);
+} else if (cmd === 'all') {
+  const now = new Date();
+  const due = duties.filter((d) => isDue(d, now));
+  if (!due.length) console.log('NONE');
+  for (const d of due) console.log(`DUE ${d.id} ${lastRun(d.id)?.toISOString() ?? 'never'}`);
 } else {
   const due = await locked(() => {
-    const found = duties.find((d) => (!lean || d.lean) && isDue(d, new Date()));
+    const now = new Date();
+    const open = duties.filter((d) => (!lean || d.lean) && isDue(d, now));
+    const found = open.find((d) => d.id === id) ?? open[0];
     if (found && cmd === 'take') record(found.id);
     return found;
   });

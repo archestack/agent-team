@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { boardText } from './board-text.mjs';
 // yaml is loaded only when a roadmap arrives as text: the selftest imports this file on a scratch export with no node_modules
 const YAML = await import('yaml').then((m) => m.default).catch(() => null);
 
@@ -52,5 +53,5 @@ export function highLines(rows) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-  console.log(highLines(highRows({ roadmap: readFileSync(join(root, 'roadmap.yaml'), 'utf8'), tasks: readFileSync(join(root, 'TASKS.md'), 'utf8') })).join('\n'));
+  console.log(highLines(highRows({ roadmap: readFileSync(join(root, 'roadmap.yaml'), 'utf8'), tasks: boardText(root) })).join('\n'));
 }

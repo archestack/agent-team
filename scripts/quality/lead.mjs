@@ -11,14 +11,18 @@
 //   lead.mjs assign add --to shift|studio --item <id> --brief "<what, done-when, why it earns>" [--priority n] [--force: skip the duplicate check]
 //   lead.mjs assign list [--all] | take --slot N [--to shift] | done <id> --evidence <url> | drop <id> --why <text>
 //   lead.mjs idea add --title T --buyer "<url or quote>" --payout "<PayPal|Wise|wire|USDT>" --test "<one-shift first-dollar test>" --kill "<n> by YYYY-MM-DD" --check "<a1>; <a2>; <a3>"
+//   lead.mjs idea seen "<base project, mechanic, buyer in words>"   BEFORE any research: the earlier verdicts these words run into
+//   lead.mjs idea verdict --idea I --verdict failed|dropped|parked|passed --why "<evidence>" --keys "phrase; phrase" [--reopen "<what would reopen it>"] [--src "<file or URL>"]
+//   lead.mjs idea verdicts   the whole verdict book (agent-team/idea-verdicts.jsonl, in git)
 //   lead.mjs idea list [--all] | vet <id> pass|fail --why "<evidence>" [--human] | kill|keep <id> --why "<evidence>"
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCKS, ROOT, STATE, appendJsonl, args, gh, isOwnerSession, p, readJsonl } from './lib.mjs';
+import { boardSource, boardText } from '../board-text.mjs';
 
 const H = 36e5;
 const readJsonFile = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
@@ -485,6 +489,60 @@ export function ideaAdd(f) {
     return id;
   });
 }
+// ---- the verdict book (the owner 2026-12-03): every idea already judged is kept, so no research repeats one ----
+// agent-team/idea-verdicts.jsonl, in git: one line per idea or class of idea already judged { id, at, idea, verdict, why, keys, reopen, src }.
+// `keys` are lowercase phrases; an idea whose text holds one was judged before. `idea seen "<words>"` is run BEFORE any research,
+// `idea add` refuses a failed or dropped match unless --new names the evidence that did not exist then, `idea verdict` records a new one.
+export const VERDICT_FILE = 'agent-team/idea-verdicts.jsonl';
+export const VERDICTS = ['failed', 'dropped', 'parked', 'passed'];
+const norm = (t) => ` ${String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+export function readVerdicts(file = join(ROOT, VERDICT_FILE)) {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8').split('\n').filter((l) => l.trim().startsWith('{')).map((l) => JSON.parse(l));
+}
+/**
+ * Pure: the earlier judgements an idea's text runs into. A verdict-book line matches when every word of one of its key phrases is in the text, in any order (hard);
+ * a failed or killed pipeline idea matches when 3 or more of its title's words of 5+ letters are in the text (soft: shown, never refused).
+ * -> [{ id, verdict, idea, why, reopen, hard }]
+ */
+export function ideaSeen({ text = '', verdicts = [], ideas = [] }) {
+  const t = norm(text); const out = [];
+  for (const v of verdicts) {
+    const key = (v.keys ?? []).find((k) => norm(k).trim().split(' ').every((w) => t.includes(` ${w} `))); // every word of the phrase, in any order
+    if (key) out.push({ id: v.id, verdict: v.verdict, idea: v.idea, why: v.why, reopen: v.reopen ?? '', hard: true, key });
+  }
+  for (const it of ideas) {
+    if (!['failed', 'killed'].includes(it.status)) continue;
+    const words = [...new Set(norm(it.title).split(' ').filter((w) => w.length >= 5))];
+    if (words.filter((w) => t.includes(` ${w} `)).length >= 3) out.push({ id: it.id, verdict: it.status, idea: it.title, why: it.why ?? '', reopen: '', hard: false });
+  }
+  return out;
+}
+/** Pure: why an idea may not be filed again, or null: a hard match on a failed or dropped verdict with no new evidence named. */
+export function ideaSeenRefusal({ seen = [], fresh = '' }) {
+  const hit = seen.find((x) => x.hard && ['failed', 'dropped'].includes(x.verdict));
+  if (!hit || String(fresh).trim().length >= 20) return null;
+  return `${hit.id} already judged this (${hit.verdict}: ${String(hit.why).slice(0, 200)})${hit.reopen ? `; it reopens only on: ${hit.reopen}` : ''}. File it again only with --new "<the evidence that did not exist then>"`;
+}
+/** Pure: what a new verdict line lacks (empty = may be written). */
+export function verdictProblems(f = {}) {
+  const v = (k) => (typeof f[k] === 'string' ? f[k].trim() : '');
+  const out = ['idea', 'verdict', 'why', 'keys'].filter((k) => !v(k)).map((k) => `--${k} missing`);
+  if (v('verdict') && !VERDICTS.includes(v('verdict'))) out.push(`--verdict is one of ${VERDICTS.join(', ')}`);
+  if (v('why') && v('why').length < 30) out.push('--why needs the evidence in a sentence (a number, a source, who decided)');
+  if (v('keys') && v('keys').split(';').some((k) => k.trim().length < 4)) out.push('--keys are phrases of 4+ letters separated by ";" (the words a later idea would use)');
+  return out;
+}
+export function verdictAdd(f, file = join(ROOT, VERDICT_FILE)) {
+  const bad = verdictProblems(f);
+  if (bad.length) throw new Error(`refused: ${bad.join('; ')}`);
+  const day = new Date().toISOString().slice(0, 10);
+  const n = readVerdicts(file).filter((x) => String(x.id).startsWith(`V-${day.replace(/-/g, '')}-`)).length + 1;
+  const row = { id: `V-${day.replace(/-/g, '')}-${n}`, at: day, idea: f.idea.trim().slice(0, 200), verdict: f.verdict.trim(), why: f.why.trim().slice(0, 500), keys: f.keys.split(';').map((k) => k.trim().toLowerCase()).filter(Boolean), ...(typeof f.reopen === 'string' && { reopen: f.reopen.trim().slice(0, 200) }), ...(typeof f.src === 'string' && { src: f.src.trim().slice(0, 300) }) };
+  appendFileSync(file, `${JSON.stringify(row)}\n`);
+  return row.id;
+}
+
 /** Appends a vet|kill|keep record. A vet goes through ideaVetRefusal; kill/keep need a why. */
 export function ideaRecord(op, id, { verdict, why, human = false } = {}) {
   const it = readIdeas(assignments()).find((x) => x.id === id);
@@ -524,13 +582,16 @@ export function boundDecision({ reason = '', held = new Set() }) {
 /**
  * Pure: the work a shift is started for, each one named (a clock slot is never work). `due` is agent-team-due.mjs's read-only line,
  * `high` agent-team-high.mjs highRows, `tasks` TASKS.md. A held, waiting or already queued id is not offered. Each item carries a key
- * (the duty and its day; the row id and a hash of its TASKS.md line): the coordinator offers a key once, so an item comes back only when
+ * (the duty, its day and its last run; the row id and a hash of its TASKS.md line): the coordinator offers a key once, so an item comes back only when
  * its row changes or its duty falls due again; an unchanged row whose run moved nothing is never offered twice. -> [{ key, id, reason, text, priority }].
  */
 export function workItems({ due = '', high = [], tasks = '', held = new Set(), waiting = [], busy = new Set(), day = '' }) {
   const out = [];
-  const d = /^DUE\s+(\S+)/.exec(String(due).trim());
-  if (d && !busy.has(d[1])) out.push({ key: `duty:${d[1]}:${day}`, id: d[1], reason: `duty ${d[1]}`, text: d[1], priority: 1 });
+  // every DUE line is offered, keyed by its day and its last run (2026-12-03: with only the first line read and a key per day, a duty due
+  // again the same day, like drain every 4 h, was never handed out again and hid every duty after it: revenue ran once a day, not every 6 h)
+  for (const d of String(due).matchAll(/^DUE[ \t]+(\S+)(?:[ \t]+(\S+))?[ \t]*$/gm)) {
+    if (!busy.has(d[1])) out.push({ key: `duty:${d[1]}:${day}${d[2] ? `:${d[2]}` : ''}`, id: d[1], reason: `duty ${d[1]}`, text: d[1], priority: 1 });
+  }
   const lines = String(tasks).split('\n');
   for (const r of high) {
     if (r.kind !== 'HIGH' || held.has(r.id) || waiting.includes(r.id) || busy.has(r.id)) continue;
@@ -618,6 +679,8 @@ const text = (rel) => {
     if (r.status === 0) t = r.stdout;
   }
   if (t === null) { try { t = readFileSync(join(REPO(), rel), 'utf8'); } catch { t = ''; } }
+  // the board's rows may live in the store (config/tasks.json): the file's text, then the rows (scripts/board-text.mjs)
+  if (rel === 'TASKS.md' && t && boardSource(REPO()) === 'db') t = boardText(REPO(), { fileText: t });
   seen.set(rel, t);
   return t;
 };
@@ -664,7 +727,7 @@ export async function workOffer({ busy = new Set(), nowMs = Date.now() } = {}) {
   const held = heldIds({ items: assignments(nowMs), claims: liveClaims(), runs: readJsonl('runs.jsonl'), nowMs });
   // fail closed and loud: a reader that fails throws (the coordinator logs the step), it never reads as "no work"
   let due = '';
-  if (!process.env.GATE_TEST) { const d = spawnSync(process.execPath, [join(REPO(), 'scripts/agent-team-due.mjs')], { encoding: 'utf8', timeout: 20_000 }); if (d.status !== 0) throw new Error(`agent-team-due failed: ${(d.stderr || d.error?.message || d.status).toString().slice(0, 120)}`); due = d.stdout ?? ''; }
+  if (!process.env.GATE_TEST) { const d = spawnSync(process.execPath, [join(REPO(), 'scripts/agent-team-due.mjs'), 'all'], { encoding: 'utf8', timeout: 20_000 }); if (d.status !== 0) throw new Error(`agent-team-due failed: ${(d.stderr || d.error?.message || d.status).toString().slice(0, 120)}`); due = d.stdout ?? ''; }
   const tasks = text('TASKS.md'); const roadmap = text('roadmap.yaml');
   const rows = tasks && roadmap ? (await import('../agent-team-high.mjs')).highRows({ tasks, roadmap }) : [];
   return workItems({ due, high: rows, tasks, held, waiting: waitingIds(tasks), busy, day: new Date(nowMs).toISOString().slice(0, 10) });
@@ -741,10 +804,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else if (cmd === 'assign' && sub === 'drop') { assignClose('drop', a._[0], { why: String(a.why ?? '') }); console.log(`DROPPED ${a._[0]}`); }
     else if (cmd === 'idea' && sub === 'add') {
       const bad = ideaProblems(a);
-      if (bad.length) { console.error(`lead: refused: ${bad.join('; ')}`); process.exitCode = 1; } else console.log(`IDEA ${ideaAdd(a)}`);
-    } else if (cmd === 'idea' && sub === 'list') console.log(readIdeas(assignments()).filter((x) => a.all || !['failed', 'killed', 'kept'].includes(x.status)).map((x) => `${x.id} [${x.status}] ${x.title} · buyer ${x.buyer} · kill ${x.kill} · by ${x.author}${x.assignment ? ` · ${x.assignment}` : ''}${x.why ? ` · ${x.why}` : ''}`).join('\n') || 'no idea');
+      const no = bad.length ? null : ideaSeenRefusal({ seen: ideaSeen({ text: `${a.title} ${a.test}`, verdicts: readVerdicts(), ideas: readIdeas(assignments()) }), fresh: typeof a.new === 'string' ? a.new : '' });
+      if (bad.length || no) { console.error(`lead: refused: ${no ?? bad.join('; ')}`); process.exitCode = 1; } else console.log(`IDEA ${ideaAdd(a)}`);
+    } else if (cmd === 'idea' && sub === 'seen') {
+      const seen = ideaSeen({ text: a._.join(' '), verdicts: readVerdicts(), ideas: readIdeas(assignments()) });
+      console.log(seen.map((x) => `${x.hard ? 'SEEN' : 'NEAR'} ${x.id} [${x.verdict}] ${x.idea} · ${x.why}${x.reopen ? ` · reopens on: ${x.reopen}` : ''}`).join('\n') || 'NEW: no earlier verdict matches these words (try the base project and the mechanic as separate words too)');
+    } else if (cmd === 'idea' && sub === 'verdict') console.log(`VERDICT ${verdictAdd(a)} written to ${VERDICT_FILE}: commit it in this PR`);
+    else if (cmd === 'idea' && sub === 'verdicts') console.log(readVerdicts().map((x) => `${x.id} [${x.verdict}] ${x.idea} · ${x.why}`).join('\n') || 'no verdict'); else if (cmd === 'idea' && sub === 'list') console.log(readIdeas(assignments()).filter((x) => a.all || !['failed', 'killed', 'kept'].includes(x.status)).map((x) => `${x.id} [${x.status}] ${x.title} · buyer ${x.buyer} · kill ${x.kill} · by ${x.author}${x.assignment ? ` · ${x.assignment}` : ''}${x.why ? ` · ${x.why}` : ''}`).join('\n') || 'no idea');
     else if (cmd === 'idea' && sub === 'vet') { ideaRecord('vet', a._[0], { verdict: a._[1], why: a.why, human: Boolean(a.human) }); console.log(`VETTED ${a._[0]} ${a._[1]}`); }
     else if (cmd === 'idea' && ['kill', 'keep'].includes(sub)) { ideaRecord(sub, a._[0], { why: a.why }); console.log(`${sub.toUpperCase()} ${a._[0]}`); }
-    else throw new Error('usage: lead.mjs signals [--json] | brief | actionable [--reason R] | rolescan | assign add|list|take|done|drop|verdict | idea add|list|vet|kill|keep (see the header)');
+    else throw new Error('usage: lead.mjs signals [--json] | brief | actionable [--reason R] | rolescan | assign add|list|take|done|drop|verdict | idea seen|add|list|vet|kill|keep|verdict|verdicts (see the header)');
   } catch (e) { console.error(`lead: ${e.message}`); process.exit(2); }
 }

@@ -105,8 +105,9 @@ function priced(file) {
   }
   return Math.round(n);
 }
-const WRAP = /^(cd\s|git-archestack\b|gh-archestack\b|(bash\s+)?(\.\/)?scripts\/agent-team-gate\.sh\b|node\s+scripts\/(quality\/(lead|quality)\.mjs|agent-team-due\.mjs)\b|pnpm\s+(-s\s+)?tasks:archive\b|(true|echo|printf|test|\[)\b)/;
-const LAST = /^(cd\s|(bash\s+)?(\.\/)?scripts\/agent-team-gate\.sh\s+report\b|node\s+scripts\/quality\/lead\.mjs\s+(assign|idea)\s+(done|drop|kill|keep)\b)/;
+// 2026-12-03: sessions call the gate by the path they hold (an absolute worktree path, .claude/worktrees/shift-2/scripts/..., ~/dev/...): any path ending in scripts/agent-team-gate.sh counts, no metacharacters in it
+const WRAP = /^(cd\s|git-archestack\b|gh-archestack\b|(bash\s+)?[\w./~-]*scripts\/agent-team-gate\.sh\b|node\s+scripts\/(quality\/(lead|quality)\.mjs|agent-team-due\.mjs)\b|pnpm\s+(-s\s+)?tasks:archive\b|(true|echo|printf|test|\[)\b)/;
+const LAST = /^(cd\s|(bash\s+)?[\w./~-]*scripts\/agent-team-gate\.sh\s+report\b|node\s+scripts\/quality\/lead\.mjs\s+(assign|idea)\s+(done|drop|kill|keep)\b)/;
 const BOARD = /(^|\/)(TASKS|HUMAN-TASKS)\.md$|\/agent-team\/(inbox|revenue-ideas|growth-ideas)\.md$/;
 // The commands of one Bash call, cut at && || ; and newline outside quotes only: a report's own text ("found: x; did: y") is one argument,
 // not a second command (2026-11-30: three lead sessions past their budget had every closing report refused and left no record).

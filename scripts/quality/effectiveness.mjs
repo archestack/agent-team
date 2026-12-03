@@ -94,7 +94,7 @@ export function staleClaims(tasksText, nowMs) {
 
 
 /** Expectations (EXPECTATIONS.md): which ids exist, which runs cited them in their DID's `Advanced:` line, probe freshness, digest days. */
-export function expectations(nowMs, root, { runs = readJsonl('runs.jsonl'), probes = readJsonl('health-probe.jsonl'), eod = readJsonl('eod.jsonl') } = {}) {
+export function expectations(nowMs, root, { runs = readJsonl('runs.jsonl'), probes = readJsonl('health-probe.jsonl'), eod = readJsonl('eod.jsonl'), reviews = readJsonl('reviews.jsonl') } = {}) {
   const ids = [...read(root, 'EXPECTATIONS.md').matchAll(/^## (E\d+) .*<!-- cadence: (daily|weekly|none) -->/gm)].map((m) => ({ id: m[1], cadence: m[2] }));
   const working = (r) => r.routine !== 'supervisor' && r.result !== 'no-change';
   const citedIn = (hours) => {
@@ -104,6 +104,8 @@ export function expectations(nowMs, root, { runs = readJsonl('runs.jsonl'), prob
     for (const r of runs.filter((x) => cites(x) && Date.parse(x.at) >= nowMs - hours * 36e5 && Date.parse(x.at) <= nowMs)) for (const m of String(r.did ?? '').matchAll(/Advanced:\s*(E\d+(?:\s*,\s*E\d+)*)/gi)) for (const id of m[1].match(/E\d+/g)) if (working(r) || id === 'E3') set.add(id);
     // E4 (the end-of-day digest) is done by the supervisor, whose runs never count as claims: a digest posted inside the window is the proof (R-20261123-5)
     if (eod.some((x) => Date.parse(x.at) >= nowMs - hours * 36e5 && Date.parse(x.at) <= nowMs)) set.add('E4');
+    // E5 (self-evaluation every 12 h) is the supervisor's own evolve cycle, which cannot cite itself (supervisor runs never count): a review cycle logged inside the window is the proof; the audit still flags missing cycles (R-20261202-14)
+    if (reviews.some((x) => Date.parse(x.at) >= nowMs - hours * 36e5 && Date.parse(x.at) <= nowMs)) set.add('E5');
     return set;
   };
   const day = (ms) => new Date(ms).toLocaleDateString('en-CA');

@@ -117,6 +117,14 @@ if [ "${node_major:-0}" -lt 24 ]; then
 fi
 
 wt_of() { echo "$REPO/.claude/worktrees/shift-$1"; }
+# token-cost 2026-11-30: a job whose every reason names its own work (a duty, a board row, an assignment, a redo, a probe failure) never
+# acts on the pick-your-work sections of the start output (open PRs not green, high/urgent rows, inbox, the owner's answers: about 330 tokens).
+# A job with a slot, qa, inbox or any other reason still gets them.
+job_names_work() {
+  [ -n "$HQ_JOB_REASON" ] || return 1
+  printf '%s\n' "$HQ_JOB_REASON" | tr '+' '\n' | sed 's/^ *//' | grep -qvE '^(duty|row|assignment|redo|redo-severe|probe-fail) ' && return 1
+  return 0
+}
 STUDIO=$HOME/dev/archestack-studio
 swt_of() { echo "$STUDIO/.claude/worktrees/shift-$1"; }
 
@@ -329,7 +337,7 @@ case "$1" in
     perl -e 'alarm 180; exec @ARGV' node "$wt/scripts/quality/check-ui.mjs" --live --if-due 2>&1 | head -12 || echo "check-ui live: skipped"
     # a named job takes a duty only when it names one (agent-team-due take records the duty: taking it for a row job used it up unrun)
     case "$HQ_JOB_REASON" in
-      '' | *'duty '*) echo "== duty (2a)"; node "$wt/scripts/agent-team-due.mjs" take ;;
+      '' | *'duty '*) echo "== duty (2a)"; node "$wt/scripts/agent-team-due.mjs" take $(printf '%s' "$HQ_JOB_REASON" | sed -n 's/.*duty \([a-z0-9-]*\).*/\1/p') ;;
       *) echo "== duty (2a): not this job's" ;;
     esac
     # 2026-11-26: the Ubuntu box was off from 19:50 UTC and no check said so; shifts found it by their PRs waiting on CI
@@ -338,6 +346,10 @@ case "$1" in
       '') ;;
       *) echo "== RUNNERS OFFLINE: $runners_off (every PR waits on CI; the owner told on Status #964, hosted fallback only on his 'ok hosted', docs/runbooks/self-hosted-runner.md): do not re-probe; take work that ships without a merge or open the PR and report it waiting" ;;
     esac
+    if job_names_work; then
+      high=""
+      echo "== open PRs, high/urgent rows, inbox, the owner's answers: not printed (this job names its work; `pnpm hq status` has the PRs)"
+    else
     echo "== open hq PRs not green (2a): finish these before new work when 3 or more"
     gh_capped pr list -R your-org/ops --state open --limit 30 --json number,title,statusCheckRollup \
       --jq '.[] | select([.statusCheckRollup[]? | select((.conclusion // .state // "") as $c | $c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL")] | length > 0) | "pr #\(.number): \(.title)"' ||
@@ -348,6 +360,7 @@ case "$1" in
     echo "== inbox (2c)"; bash "$g" inbox
     echo "== the owner's answers (2c)"
     awk '/^## Chờ duyệt/ { f = 1; next } /^## / { f = 0 } f && (/^- \[x\]/ || /bỏ *$/)' "$wt/HUMAN-TASKS.md"
+    fi
     roles=(growth dev cfo qa growth ux cfo ops growth data cfo ceo) # cfo x3 = revenue passes (the owner 2026-11-22)
     role=${roles[$((10#$(date +%H) % 12))]}
     # No token-budget percentage gate (the owner 2026-11-27): from 2026-11-25 the role scan was skipped at 70% of the 5-hour window to keep room

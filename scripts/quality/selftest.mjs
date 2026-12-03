@@ -1060,13 +1060,19 @@ writeFileSync(join(x_expRoot, 'EXPECTATIONS.md'), '## E1 Roles <!-- cadence: wee
 const x_nowX = Date.now();
 const x_runX = (h, did, routine = 'shift') => ({ at: new Date(x_nowX - h * 36e5).toISOString(), routine, did, result: 'done' });
 const x_manyRuns = (did) => [1, 2, 3, 4, 5, 6, 7].map((h) => x_runX(h, did));
-const x_mx = (data) => x_EXD.measure(x_nowX, 12, { root: x_expRoot, tickDir: join(T, 'none'), projects: join(T, 'none'), expectData: data });
+const x_mx = (data) => x_EXD.measure(x_nowX, 12, { root: x_expRoot, tickDir: join(T, 'none'), projects: join(T, 'none'), expectData: { reviews: [], ...data } });
 const x_adopt = x_mx({ runs: x_manyRuns('found: a · did: b'), probes: [{ at: new Date(x_nowX - 60e3).toISOString(), ok: true, failing: [] }], eod: [] });
 ok('expectations: no run cites "Advanced:" -> EXPECT-ADOPT, not one flag per expectation', x_adopt.flags.some((f) => /^EXPECT-ADOPT/.test(f)) && !x_adopt.flags.some((f) => /^EXPECT E/.test(f)));
 const x_partial = x_mx({ runs: x_manyRuns('found: a · did: b · Advanced: E2'), probes: [{ at: new Date(x_nowX - 60e3).toISOString(), ok: true, failing: [] }], eod: [] });
 ok('expectations: a daily expectation nobody claimed in 24 h is its own flag; the claimed one and the weekly one are judged apart', x_partial.flags.some((f) => /^EXPECT E4 /.test(f)) && !x_partial.flags.some((f) => /^EXPECT E2 /.test(f)) && x_partial.flags.some((f) => /^EXPECT E1 .*7 days/.test(f)) && !x_partial.flags.some((f) => /^EXPECT E7/.test(f)) && x_partial.expect_open === 1);
 const x_probeOk = [{ at: new Date(x_nowX - 60e3).toISOString(), ok: true, failing: [] }];
 ok('expectations: a digest posted inside 24 h counts as the E4 claim (the supervisor sends it, supervisor runs never count); one older than 24 h does not', !x_mx({ runs: x_manyRuns('found: a · did: b · Advanced: E2'), probes: x_probeOk, eod: [{ at: new Date(x_nowX - 5 * 36e5).toISOString(), day: '2026-11-22' }] }).flags.some((f) => /^EXPECT E4 /.test(f)) && x_mx({ runs: x_manyRuns('found: a · did: b · Advanced: E2'), probes: x_probeOk, eod: [{ at: new Date(x_nowX - 30 * 36e5).toISOString(), day: '2026-11-21' }] }).flags.some((f) => /^EXPECT E4 /.test(f)));
+const x_e5Root = join(T, 'e5root');
+mkdirSync(x_e5Root, { recursive: true });
+writeFileSync(join(x_e5Root, 'EXPECTATIONS.md'), '## E2 Up <!-- cadence: daily -->\n## E5 Evolve <!-- cadence: daily -->\n');
+const x_mx5 = (reviews) => x_EXD.measure(x_nowX, 12, { root: x_e5Root, tickDir: join(T, 'none'), projects: join(T, 'none'), expectData: { runs: x_manyRuns('found: a · did: b · Advanced: E2'), probes: x_probeOk, eod: [], reviews } });
+ok('expectations: an evolve cycle logged inside 24 h counts as the E5 claim (the supervisor runs it, supervisor runs never count); none or an older one does not', !x_mx5([{ at: new Date(x_nowX - 5 * 36e5).toISOString() }]).flags.some((f) => /^EXPECT E5 /.test(f)) && x_mx5([{ at: new Date(x_nowX - 30 * 36e5).toISOString() }]).flags.some((f) => /^EXPECT E5 /.test(f)) && x_mx5([]).flags.some((f) => /^EXPECT E5 /.test(f)));
+
 ok('expectations: supervisor and no-change runs do not count as claims', x_mx({ runs: [...x_manyRuns('found: a · did: b'), x_runX(1, 'Advanced: E2', 'supervisor'), { ...x_runX(2, 'Advanced: E4'), result: 'no-change' }], probes: [], eod: [] }).flags.some((f) => /^EXPECT-ADOPT/.test(f)));
 // R-20261129-6: the supervisor does E3's work (grades every seat, hands back stale claims) and its runs never count as working, so only its own done run that cites E3 is the E3 claim; any other id it cites still does not count
 const x_expRoot3 = join(T, 'exproot3');
@@ -1898,6 +1904,22 @@ cover('lead.mjs');
 // ---- work-bound shifts (the owner 2026-11-29: no "fewer" empty runs; a shift starts only for named work) ----
 {
   const L = await import(join(Q, 'lead.mjs')); const Cm = await import(join(Q, 'coordinator.mjs'));
+  const vb = [{ id: 'V-1', verdict: 'dropped', idea: 'Sell on a freelance marketplace', why: 'the owner: Studio competes with them', keys: ['upwork', 'freelance marketplace'], reopen: 'never' }, { id: 'V-2', verdict: 'parked', idea: 'Team stack', why: 'waits on a repo', keys: ['team stack'] }];
+  const vs = L.ideaSeen({ text: 'Studio packages on a marketplace for freelance work', verdicts: vb, ideas: [{ id: 'I-1', status: 'failed', title: 'Owner claim page with monthly numbers', why: 'no audience' }] });
+  ok('verdict book: an idea whose words run into an earlier verdict is found (every word of a key, any order); a failed or dropped match refuses a new filing unless new evidence is named; a parked match and a near match on a failed pipeline idea are shown but never refuse; a verdict line needs its idea, verdict, evidence and keys',
+    vs.length === 1 && vs[0].id === 'V-1' && vs[0].hard && /already judged/.test(L.ideaSeenRefusal({ seen: vs })) && L.ideaSeenRefusal({ seen: vs, fresh: 'a buyer wrote to us on 2027-01-05 asking for it' }) === null
+    && L.ideaSeenRefusal({ seen: L.ideaSeen({ text: 'a stack for a team', verdicts: vb }) }) === null && L.ideaSeen({ text: 'a stack for a team', verdicts: vb })[0].id === 'V-2'
+    && L.ideaSeen({ text: 'claim page for the owner with numbers', ideas: [{ id: 'I-1', status: 'failed', title: 'Owner claim page with monthly numbers' }] })[0]?.hard === false
+    && L.ideaSeen({ text: 'a feed of weekly risers', verdicts: vb }).length === 0
+    && L.verdictProblems({ idea: 'x', verdict: 'maybe', why: 'short', keys: 'ab' }).length === 3 && L.verdictProblems({ idea: 'x', verdict: 'failed', why: 'the vendor ships it in core, issue 123 closed 2026-12-01', keys: 'hermes roles' }).length === 0
+    && L.readVerdicts().length >= 40 && L.readVerdicts().every((v) => v.id && L.VERDICTS.includes(v.verdict) && v.why && v.keys?.length), JSON.stringify(vs));
+
+  const wd = L.workItems({ due: 'DUE drain 2026-12-02T03:38:00.000Z\nDUE revenue never\nDUE growth 2026-12-02T03:48:00.000Z', busy: new Set(['growth']), day: '2026-12-02' });
+  ok('work-bound workItems: every due duty is offered, not only the first, and its key carries the last run, so a duty due again the same day is a new offer and a spent first duty cannot hide the rest',
+    JSON.stringify(wd.map((x) => x.key)) === '["duty:drain:2026-12-02:2026-12-02T03:38:00.000Z","duty:revenue:2026-12-02:never"]'
+    && Cm.workPick({ items: wd, queued: 0, seen: (k) => k === wd[0].key })[0]?.id === 'revenue'
+    && L.workItems({ due: 'DUE drain 2026-12-02T07:40:00.000Z', day: '2026-12-02' })[0].key !== wd[0].key, JSON.stringify(wd));
+
   const bd = (reason, held = []) => L.boundDecision({ reason, held: new Set(held) }).go;
   ok('work-bound: an event job starts only for work it names; a clock slot or a held id names none, and no count of other open work turns that into GO',
     !bd('slot 10:07') && !bd('slot 10:07 + slot 10:37') && !bd('redo R-20261129-11', ['R-20261129-11']) && !bd('slot 10:07 + row T-1', ['T-1'])
@@ -2086,6 +2108,15 @@ cover('lead.mjs');
     && st(340, 'Bash', { command: `git-archestack -C ${W} push -q` }) === 2 && st(340, 'Bash', { command: 'bash scripts/agent-team-gate.sh report shift T-1 did' }) === 0
     && L.costOver([{ who: 'shift', routine: 'shift', run_id: 'shift@c', at: now, tokens: { in: 330e3, cached: 0, out: 0 } }]).length === 0
     && L.costOver([{ who: 'shift', routine: 'shift', run_id: 'shift@d', at: now, tokens: { in: 360e3, cached: 0, out: 0 } }]).length === 1, '');
+
+  // 2026-12-03: 4 of 8 unreported runs (job311, job316...) had their report refused: they called the gate by an absolute or worktree-relative path (real commands, job316 transcript)
+  const abs = '/Users/your-user/dev/archestack-hq/.claude/worktrees/shift-2/scripts/agent-team-gate.sh report "dev s2" "redo R-20261203-4" "found: drain ran 9 min · did: fixed; PR merged · Advanced: E8" https://x/1';
+  const viaCd = 'cd /Users/your-user/dev/archestack-hq; .claude/worktrees/shift-2/scripts/agent-team-gate.sh report "dev s2" "redo R-4" "found: x · did: y"';
+  ok('guard token budget: the gate report passes past the budget and past 1.5 x by an absolute path, a worktree-relative path or bash + path; another script, a path with a shell word, or a command chained after it is still refused',
+    st(320, 'Bash', { command: abs }) === 0 && st(460, 'Bash', { command: abs }) === 0 && st(460, 'Bash', { command: viaCd }) === 0
+    && st(460, 'Bash', { command: 'bash /r/hq/scripts/agent-team-gate.sh report lead R-1 did' }) === 0
+    && st(460, 'Bash', { command: '/r/hq/scripts/agent-team-gate.sh deploy' }) === 2 && st(460, 'Bash', { command: '/r/hq/scripts/other-gate.sh report x' }) === 2
+    && st(460, 'Bash', { command: 'cat /r/hq/x | /r/hq/scripts/agent-team-gate.sh report x' }) === 2 && st(460, 'Bash', { command: abs + ' && cat big.log' }) === 2, '');
 
   ok('guard token budget: a real report (quoted text with ; && ||) passes past the budget and past 1.5 x; a command chained after the closing quote is still refused',
     st(320, 'Bash', { command: rep }) === 0 && st(460, 'Bash', { command: rep }) === 0 && st(460, 'Bash', { command: `${rep} && cat big.log` }) === 2
@@ -2292,6 +2323,17 @@ cover('verify-lock.mjs');
 const scripts = readdirSync(Q).filter((f) => /\.(mjs|sh)$/.test(f));
 const missing =scripts.filter((f) => !COVERED.has(f));
 ok('coverage: every quality script has selftest cases', missing.length === 0, missing.join(', '));
+
+// ---- token-cost 2026-11-30: a job that names its own work gets no pick-your-work sections at start ----
+{
+  const gsrcJ = readFileSync(join(ROOT, 'scripts/agent-team-gate.sh'), 'utf8');
+  const fn = (gsrcJ.match(/^job_names_work\(\) \{[\s\S]*?^\}/m) ?? [''])[0];
+  const skips = (reason) => spawnSync('bash', ['-c', fn + '\njob_names_work && echo skip || echo print'], { encoding: 'utf8', env: { ...process.env, HQ_JOB_REASON: reason } }).stdout.trim();
+  ok('start prints no open-PR, high/urgent, inbox or the owner-answer section for a job whose every reason names its work (duty, row, assignment, redo, probe-fail); a slot, qa, inbox or empty reason still gets them',
+    fn.length > 0 && skips('duty token-cost @hq') === 'skip' && skips('row T-9 @hq + redo R-1 @hq') === 'skip' && skips('') === 'print' && skips('slot 10:07') === 'print'
+    && skips('duty a @hq + slot 10:07') === 'print' && skips('inbox x @owner') === 'print' && skips('qa x') === 'print'
+    && /if job_names_work; then\n\s+high=""/.test(gsrcJ));
+}
 
 rmSync(T, { recursive: true, force: true });
 console.log(fails ? `selftest: ${fails} FAILED` : 'selftest: all passed');
