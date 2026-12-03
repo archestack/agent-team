@@ -29,7 +29,7 @@ const readJsonFile = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); 
 const FILE = 'lead/assignments.jsonl';
 const REPO = () => process.env.ARCHESTACK_EFF_ROOT ?? ROOT; // the selftest's throwaway root, like effectiveness.mjs
 const TICK_DIR = () => process.env.TICK_STATE || join(homedir(), '.local/state/archestack-hq/tick');
-export const LIMITS = { windowH: 24, lastRuns: 12, streak: 3, share: 0.3, minRuns: 4, cited: 3, blockers: 6, redoRound: 3, redoDays: 7, prAgeH: 6, humanDays: 3, idleSlots: 3, idleH: 6, takenH: 6, roleScanH: 6, leaks: 2, adoptH: 12, adoptMax: 2, emptyH: 1, moneyMax: 2, moneyEveryD: 7, ideaVetWeek: 2, ideaBuildMax: 1, ideaKillGraceD: 3 };
+export const LIMITS = { windowH: 24, lastRuns: 12, streak: 3, share: 0.3, minRuns: 4, cited: 3, blockers: 6, redoRound: 3, redoDays: 7, prAgeH: 6, prRedH: 24, humanDays: 3, idleSlots: 3, idleH: 6, takenH: 6, roleScanH: 6, leaks: 2, adoptH: 12, adoptMax: 2, emptyH: 1, moneyMax: 2, moneyEveryD: 7, ideaVetWeek: 2, ideaBuildMax: 1, ideaKillGraceD: 3 };
 
 // ---- outcome of one run (runs.jsonl row) ----
 /** The cost of a run in the units effectiveness.mjs uses (usage-lib: input + 0.1 cache read + 5 output; a run row has no cache-write count). */
@@ -261,6 +261,8 @@ export function signals(state = {}, nowMs = Date.now()) {
     if (cls) bad.set(`${j.routine}:${cls}`, [...(bad.get(`${j.routine}:${cls}`) ?? []), j]);
   }
   for (const [key, js] of bad) out.push({ kind: 'JOB', key: `job:${key}`, evidence: `${js.length} job(s) of ${key.replace(':', ' ended ')} in ${L.windowH} h (last #${js.at(-1).id}: ${String(js.at(-1).reason).slice(0, 80)})`, since: js[0].ended_at });
+  // A red or cancelled PR nobody fixes is as stuck as a green one nobody merges: 9 sat 1-4 days unseen on 2026-12-03 (only green ones were flagged).
+  for (const pr of state.prs ?? []) if (!pr.green && !pr.draft && nowMs - Date.parse(pr.createdAt) > L.prRedH * H) out.push({ kind: 'PR', key: `pr-red:${pr.repo}#${pr.number}`, evidence: `${pr.repo}#${pr.number} is red or cancelled and unmerged for ${Math.round((nowMs - Date.parse(pr.createdAt)) / H)} h: fix and merge it, or close it with the reason: ${String(pr.title).slice(0, 80)}`, since: pr.createdAt });
   for (const pr of state.prs ?? []) if (pr.green && !pr.draft && nowMs - Date.parse(pr.createdAt) > L.prAgeH * H) out.push({ kind: 'PR', key: `pr:${pr.repo}#${pr.number}`, evidence: `${pr.repo}#${pr.number} is green and unmerged for ${Math.round((nowMs - Date.parse(pr.createdAt)) / H)} h: ${String(pr.title).slice(0, 80)}`, since: pr.createdAt });
   for (const h of humanOpen(state.human ?? '', nowMs)) if (nowMs - h.at > L.humanDays * 24 * H) out.push({ kind: 'HUMAN', key: `human:${h.key}`, evidence: `waits on the owner ${Math.round((nowMs - h.at) / (24 * H))} days: ${h.text}`, since: iso(h.at) });
   const said = day.map((r) => `${r.item ?? ''} ${r.did ?? ''}`).join('\n');

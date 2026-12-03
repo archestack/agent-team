@@ -213,6 +213,7 @@ ok('autograde: hidden check passes the English "undefined behavior" in an issue 
     && !bad('<a href="https://github.com/x/y/issues/1" target="_blank">[Bug]: returns NaN or silently disables ↗</a>')
     && bad('<p>Stars NaN</p>') && bad('<a href="/best-of-ai/">undefined</a>') && bad('<a href="https://archestack.com/x/">NaN</a>') && bad('<span>[object Object]</span>'));
 }
+ok('autograde: the prose "an empty-list NaN bug" passes, a bare NaN value still fails (R-20261203-16)', !showsRenderBug('the page shows an empty-list NaN bug and more') && !showsRenderBug('guard against NaN errors here') && showsRenderBug('Stars NaN') && showsRenderBug('NaN bug NaN'));
 ok('autograde: report format', formatMiss({ did: 'found: T-1 · did: x' }) === null && formatMiss({ did: 'fixed it' }) !== null);
 ok('autograde: cost limits', costMiss({ calls: 151 }) !== null && costMiss({ calls: 40, tokens: { in: 1, cached: 50e6 } }) !== null && costMiss({ calls: 121, tokens: { in: 174226, cached: 18020989, out: 67235 } }) === null);
 put('runs.jsonl', [{ at: ago(1), run_id: 'r1', routine: 'shift', who: 'dev s1', item: 'T-9', did: 'did it', links: [], result: 'done', calls: 200 }]);
@@ -1664,6 +1665,9 @@ cover('lead.mjs');
   };
   state.runs.push(run(1, 'found: T-9 next piece · did: no change · Advanced: none, waits on the owner or studio PR 713'));
   const sg = Ld.signals(state, now); const keys = sg.map((x) => x.key);
+  ok('lead signals: a red PR older than 24 h is a pr-red signal (9 red PRs sat unseen 2026-12-03); a young or draft one is not',
+    keys.includes('pr-red:#6') && !keys.includes('pr-red:#5') && !keys.includes('pr-red:#7') && !keys.includes('pr-red:studio#713'), keys.join(' '));
+
   ok('lead signals: a no-op streak, a blocker cited by 3 runs, a redo item escalated this week or at round 3, killed and no-verdict jobs, a green PR older than 6 h, a HUMAN-TASKS line older than 3 days, a high row no run named, idle slots with an empty queue; each with evidence and since',
     ['noop', 'blocker:studio#713', 'blocker:owner', 'redo:R-1', 'redo:R-2', 'job:archestack-studio:killed', 'job:archestack-autopilot-20m:no-verdict', 'pr:studio#713', 'human:T-326', 'high:T-394', 'empty-queue'].every((x) => keys.includes(x))
     && !['redo:R-3', 'redo:R-4', 'pr:#5', 'pr:#6', 'pr:#7', 'human:T-379', 'human:T-1', 'high:T-9', 'high:T-211'].some((x) => keys.includes(x)) && sg.every((x) => x.kind && x.evidence && x.since) && sg[0].kind === 'BLOCKER', keys.join(' '));

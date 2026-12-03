@@ -36,7 +36,8 @@ export const smokeCharged = (items, repo, n) => (items ?? []).some((i) => i.op =
 // A report that says the page is live after the next refresh/deploy: a 404 now is expected, not a miss (R-20261119-8).
 // Redo work is named 'Redo R-…' or just 'R-20261119-NN …'; either way it may close with no code change (R-20261119-19).
 // A render bug prints a bare undefined/NaN/[object Object]; the English phrase "undefined behavior" in a project's issue title is not one (R-20261126-2).
-export const showsRenderBug = (text) => /(^|\s)(undefined(?!\s+behavio)|NaN|\[object Object\])(\s|$)/.test(text);
+// The word NaN in prose ("an empty-list NaN bug", archestack.com/best-of-ai/learning/) is not a value either (R-20261203-16): NaN followed by bug/error/issue/check/handling passes.
+export const showsRenderBug = (text) => /(^|\s)(undefined(?!\s+behavio)|NaN(?!\s+(?:bugs?|errors?|issues?|checks?|handling)\b)|\[object Object\])(\s|$)/.test(text);
 // A coordinator job names it 'redo R-…' or 'redo-severe R-…' in lower case (R-20261130-26, -27), so the match ignores case.
 export const isRedoItem = (item) => /^(redo(-severe)? )?R-\d/i.test(item ?? '');
 // A session that ended with no report is recorded by the coordinator as '<role> unreported'; the lead counts it on its own, so it is not also a names-no-PR miss (R-20261130-26, -27).
