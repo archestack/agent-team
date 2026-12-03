@@ -58,7 +58,7 @@ const isLead = (r) => r.routine === 'lead' || /^lead\b/i.test(r.who ?? '');
 
 // ---- the lead's own claims, judged by the machine (the owner 2026-11-29: "who checks the reviewer?") ----
 export const LEAD_RULE_SINCE = '2026-11-28T20:00:00Z'; // lead runs before this predate the Expect/Detector lines
-const EXPECT = /Expect:\s*(?:noop\s*(<=|>=)\s*(\d+)\s*%|permoved\s*(<=|>=)\s*(\d+)\s*k|gone\s+([\w:#.@/-]+))\s*@\s*\+(\d+)\s*h/gi;
+const EXPECT = /Expect:\s*(?:noop\s*(<=|>=)\s*(\d+)\s*%|permoved\s*(<=|>=)\s*(\d+)\s*k|gone\s+([\w:#.@/+-]+))\s*@\s*\+(\d+)\s*h/gi;
 /** Pure: the `Expect: noop<=20% @+6h` | `permoved<=800k @+6h` | `gone <signal key> @+6h` lines of the lead's runs -> [{ run_id, at, due, hours, kind, op, value, key, text }]. */
 export function predictions(runs = []) {
   const out = [];
@@ -86,7 +86,7 @@ export function vagueLeads(runs = [], since = LEAD_RULE_SINCE) {
   for (const [base, rs] of by) {
     const txt = rs.map((r) => r.did ?? '').join('\n'); const lack = [];
     if (!new RegExp(EXPECT.source, 'i').test(txt)) lack.push('an Expect line');
-    if (!/Detector:\s*(https?:\/\/\S+|none,\s*\S)/i.test(txt)) lack.push('a Detector line');
+    if (!/Detector:\s*(https?:\/\/\S+|[\w-]+#\d+|none,\s*\S)/i.test(txt)) lack.push('a Detector line');
     if (lack.length) out.push({ base, at: rs[0].at, lack });
   }
   return out;

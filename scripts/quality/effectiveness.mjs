@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { appendJsonl, args, readJsonl, ROOT, writeState } from './lib.mjs';
 import { drift as protectedDrift, proposals, wiring } from './protected-lib.mjs';
 import { projectDir, transcriptUsage } from '../usage-lib.mjs';
+import { boardText } from '../board-text.mjs';
 
 export const EVOLVE_EVERY_H = 12;
 // A breach is a FLAG: the review opens an item for it (Tier A cause) or puts it in the owner's digest (Tier B cause).
@@ -136,7 +137,14 @@ export function measure(nowMs, hours = EVOLVE_EVERY_H, { root = process.env.ARCH
   }
   const judged = done.filter((s) => s.noop !== null);
   const noopShare = judged.length ? judged.filter((s) => s.noop).length / judged.length : 0;
-  const claims = staleClaims(read(root, 'TASKS.md'), nowMs);
+  // The board where it lives (config/tasks.json): TASKS.md, or the store's rows. Not readable: the file's rows, with a line.
+  let board = read(root, 'TASKS.md');
+  try {
+    board = boardText(root, { fileText: board });
+  } catch (e) {
+    console.error(`effectiveness: stale claims counted from TASKS.md only (${String(e.message).slice(0, 160)})`);
+  }
+  const claims = staleClaims(board, nowMs);
   const prompts = Object.fromEntries(Object.entries(PROMPT_FILES).map(([id, fs]) => [ROUTINE[id], kb(fs.map((f) => read(root, f)).join(''))]));
   const errors = tickErrors(nowMs, hours, src.tickDir);
   const totalTokens = sum(sessions, 'tokens');

@@ -20,20 +20,31 @@ export function boardSource(root) {
 
 export const boardCache = () => process.env.HQ_BOARD_FILE ?? join(homedir(), '.local/state/archestack-hq/board.md');
 
-/** Renders the store's open rows into the cache (atomic: a reader never sees half a file). -> { ok, error? } */
-export function refreshBoardCache(root, file = boardCache()) {
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+/** Runs `pnpm task:db <args>` (src/pipeline/task-db.ts) in `root` without pnpm. -> { ok, out, error? } */
+export function taskDb(root, args) {
   // A fresh worktree has no node_modules yet (the gate reads the board before any install): take tsx from the nearest
-  // checkout above it that has one. None found: the caller keeps the cached copy, which the coordinator refreshes.
+  // checkout above it that has one.
   let tsx = null;
   for (let d = root; ; d = dirname(d)) {
     if (existsSync(join(d, 'node_modules/.bin/tsx'))) { tsx = join(d, 'node_modules/.bin/tsx'); break; }
     if (dirname(d) === d) break;
   }
-  if (!tsx) return { ok: false, error: 'no tsx in this checkout or above it (run pnpm install)' };
-  const r = spawnSync(tsx, ['--env-file-if-exists=.env', 'src/pipeline/task-db.ts', 'export', '--out', tmp], { cwd: root, encoding: 'utf8', timeout: 45_000 });
-  if (r.status !== 0 || !existsSync(tmp)) return { ok: false, error: String(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(-300) };
+  if (!tsx) return { ok: false, out: '', error: 'no tsx in this checkout or above it (run pnpm install)' };
+  const r = spawnSync(tsx, ['--env-file-if-exists=.env', 'src/pipeline/task-db.ts', ...args], { cwd: root, encoding: 'utf8', timeout: 45_000 });
+  const lines = String(r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n');
+  // tsx prints the stack under the message: the line that starts with "Error:" is the reason, with the lines of a list under it
+  const at = lines.findIndex((l) => /^Error: /.test(l));
+  const why = at < 0 ? lines.join('\n').slice(-300) : [lines[at].replace(/^Error: /, ''), ...lines.slice(at + 1).filter((l) => l.startsWith('- '))].join('\n');
+  return r.status === 0 ? { ok: true, out: String(r.stdout) } : { ok: false, out: String(r.stdout), error: why };
+}
+
+/** Renders the store's open rows into the cache (atomic: a reader never sees half a file). -> { ok, error? } */
+export function refreshBoardCache(root, file = boardCache()) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  // Not readable (no key here, the store is down): the caller keeps the cached copy; every write to the store renews it.
+  const r = taskDb(root, ['export', '--out', tmp]);
+  if (!r.ok || !existsSync(tmp)) return { ok: false, error: r.error ?? 'nothing written' };
   renameSync(tmp, file);
   return { ok: true };
 }

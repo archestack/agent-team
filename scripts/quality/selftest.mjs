@@ -1850,6 +1850,16 @@ cover('lead.mjs');
     Ld.REVIEW_EVERY_H === 2 && Ld.LEAD_GAP_MIN === 120 && Ld.REVIEW_H === 3 && t121.fire && !t110.fire && tSig.fire, JSON.stringify([t121, t110, tSig]));
 }
 
+// a money signal key carries '+' (money:M1:human_visits_30d+studio_requests): its gone claim must parse, else the lead is flagged for no Expect line (2026-12-03, lead@2026-12-03T0448)
+{
+  const Ld = await import(join(Q, 'lead.mjs'));
+  const now = Date.parse('2026-12-03T08:00:00Z'); const at = new Date(now - 2 * 36e5).toISOString();
+  const r = { at, run_id: 'lead@0600', routine: 'lead', who: 'lead', item: 'x', did: 'did: y · Advanced: E11 · Expect: gone money:M1:human_visits_30d+studio_requests @+168h · Detector: none, z' };
+  const ps = Ld.predictions([r]);
+  ok('lead Expect: a gone key with + parses whole (money signals), so the session is not a LEAD signal',
+    ps.length === 1 && ps[0].key === 'money:M1:human_visits_30d+studio_requests' && Ld.vagueLeads([r], '2026-12-01').length === 0, JSON.stringify(ps));
+}
+
 // ---- the lead's claims are judged by the machine; a lead session with no claim or no detector is a signal (the owner 2026-11-29) ----
 {
   const Ld = await import(join(Q, 'lead.mjs'));
@@ -1858,6 +1868,10 @@ cover('lead.mjs');
   const lead = { at: at(7), run_id: 'lead@0100', routine: 'lead', who: 'lead', item: 'slot gate', did: 'did: held rows · Expect: noop<=20% @+6h · Expect: gone blocker:T-397 @+6h · Expect: permoved<=50k @+12h · Detector: https://github.com/your-org/ops/pull/1505' };
   const runs = [lead, shift(6, true), shift(5, true), shift(4, false), shift(3, false)];
   const ps = Ld.predictions(runs); const js = Ld.judged({ runs, sigs: [{ key: 'blocker:T-397' }], nowMs: now });
+  const refOnly = { at: at(1), run_id: 'lead@0700', routine: 'lead', who: 'lead', item: 'x', did: 'did: y · Expect: gone cost:lead @+6h · Detector: #1659 · Advanced: E13' };
+  ok('lead signals: a Detector line naming the PR as repo#N (lead.md says `Detector: <PR>`) counts like a URL; lead@2026-12-02T1850 wrote #1659 and got a false LEAD signal',
+    !Ld.signals({ runs: [refOnly], high: [], assignments: [] }, now).some((s) => s.kind === 'LEAD'), JSON.stringify(Ld.vagueLeads([refOnly], at(5))));
+
   ok('lead predictions: Expect lines parse to noop, gone and permoved claims; due ones are judged on the shift runs between claim and due time (50% > 20% is a MISS), a signal still there fails gone, one not yet due waits',
     ps.length === 3 && js.length === 2 && js.find((x) => x.kind === 'noop')?.pass === false && /50% of 4 runs/.test(js.find((x) => x.kind === 'noop').actual) && js.find((x) => x.kind === 'gone')?.pass === false
     && Ld.judged({ runs: [lead, shift(5, false)], sigs: [], nowMs: now }).every((x) => x.pass), JSON.stringify(js).slice(0, 400));

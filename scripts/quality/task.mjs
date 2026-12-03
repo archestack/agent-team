@@ -4,14 +4,19 @@
 // the problem, the fix, and a done-when of 3–5 observable checks "(1) …; (2) …; (3) …".
 //   task.mjs add --section "## 2." --title T --priority high|normal|low --role R --metric M --problem P --fix F
 //                --done "(1) …; (2) …; (3) …" [--run-id ID] [--dry-run]
-//        validates, writes the row at the end of that TASKS.md section with the next free T- id, logs tasks-added.jsonl
+//        validates, writes the row at the end of that TASKS.md section with the next free T- id, logs tasks-added.jsonl.
+//        When the board lives in the database (config/tasks.json "db", scripts/board-text.mjs) the row goes to the store
+//        instead and the store gives the id (`pnpm task:db add`): two sessions can no longer take the same id.
 //   task.mjs inbox --role R --problem P --fix F --done "(1) …" [--run-id ID]   appends a validated inbox line
-//   task.mjs check [FILE]   validates every row from T-379 on (exit 1 on any miss; part of pnpm lint)
+//   task.mjs check [FILE]   validates every row from T-379 on (exit 1 on any miss; part of pnpm lint). Without FILE it reads
+//        the board where it lives; a store that cannot be reached (CI has no key) passes with a line saying so, because
+//        each write to the store runs these same checks first (src/pipeline/task-db.ts).
 // Agent-created tasks go only through `add`/`inbox`; the supervisor flags rows with no tasks-added.jsonl line.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendJsonl, args, ROOT } from './lib.mjs';
+import { boardSource, boardText, taskDb } from '../board-text.mjs';
 
 export const FIRST_CHECKED = 379; // rows before the standard existed keep their shape
 export const ROLES = ['po', 'dev', 'qa', 'ux', 'ceo', 'growth', 'ops', 'data', 'cfo'];
@@ -61,10 +66,21 @@ function main() {
     const day = new Date().toLocaleDateString('en-CA');
     if (cmd === 'add') {
       if (typeof o.section !== 'string') die('--section "## N." names the TASKS.md section');
-      const id = nextId();
+      const inStore = boardSource(ROOT) === 'db';
+      let id = inStore ? '{id}' : nextId();
       const row = `- [ ] **${id} [Agent-Team] ${o.title}** · ${o.priority ?? 'normal'} · role: ${o.role} · added: ${day} · metric: ${o.metric} · problem: ${o.problem} · fix: ${o.fix} · done when: ${o.done}`;
       const errs = taskErrors(row);
       if (errs.length) die(`\n- ${errs.join('\n- ')}`);
+      if (inStore) {
+        if (!o.dryRun) {
+          const r = taskDb(ROOT, ['add', `--section=${o.section}`, `--row=${row}`]);
+          id = /task:db add: (T-\d+)/.exec(r.out)?.[1];
+          if (!r.ok || !id) die(`the store did not take the row: ${r.error ?? r.out}`);
+          appendJsonl('tasks-added.jsonl', { id, run_id: o.runId ?? null, role: o.role, chars: [...row].length });
+        }
+        console.log(`task: ${o.dryRun ? 'would add a row (the store gives the id)' : `added ${id}`} (${[...row].length} chars)`);
+        return;
+      }
       const file = join(ROOT, 'TASKS.md');
       const lines = readFileSync(file, 'utf8').split('\n');
       const start = lines.findIndex((l) => l.startsWith(o.section));
@@ -90,8 +106,24 @@ function main() {
       console.log(`task: inbox line ${o.dryRun ? 'valid' : 'added'} (${[...line].length} chars)`);
     }
   } else if (cmd === 'check') {
-    const file = o._[0] ?? join(ROOT, 'TASKS.md');
-    const bad = taskRows(readFileSync(file, 'utf8'))
+    // The board in the database: a row written into TASKS.md (an old checkout, a rebase that kept "its rows") would be a
+    // second board that no command updates. It fails here, on the PR that brings it.
+    if (!o._[0] && boardSource(ROOT) === 'db') {
+      const stray = [...readFileSync(join(ROOT, 'TASKS.md'), 'utf8').matchAll(/^- \[.\] \*\*([TN]-\d+)/gm)].map((m) => m[1]);
+      if (stray.length) {
+        console.error(`task-standard: TASKS.md holds ${stray.length} row(s) (${stray.slice(0, 6).join(', ')}) but the board lives in the database (config/tasks.json)\n  fix: take the rows out of TASKS.md; add a row with scripts/quality/task.mjs add, change one with pnpm task:db status|note|set (TASKS.md §0.1)`);
+        process.exit(1);
+      }
+    }
+    let text;
+    try {
+      text = o._[0] ? readFileSync(o._[0], 'utf8') : boardText(ROOT);
+    } catch (e) {
+      if (o._[0] || boardSource(ROOT) !== 'db') throw e;
+      console.log(`task-standard: ok for TASKS.md; the rows live in the store, not reachable here (${String(e.message).slice(0, 120)}), and were checked when written`);
+      text = readFileSync(join(ROOT, 'TASKS.md'), 'utf8');
+    }
+    const bad = taskRows(text)
       .filter((t) => t.n >= FIRST_CHECKED)
       .flatMap((t) => taskErrors(t.text).map((e) => `${t.id}: ${e}`));
     for (const b of bad) console.error(`task-standard: ${b}\n  fix: rewrite the row with scripts/quality/task.mjs add (agent-team/quality.md "Task standard")`);

@@ -7,11 +7,11 @@
 // --apply opens a redo item per miss (to: shift) and writes one grade line per graded run.
 /* global fetch, AbortSignal, URL */
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendJsonl, args, get, gh, isOwnerSession, readJsonl, ROOT, visibleText } from './lib.mjs';
 import { taskRows, taskErrors } from './task.mjs';
+import { boardText } from '../board-text.mjs';
 
 // tokens are priced units (fresh input 1, cache read 0.1, output 5). Raw cache reads only count context size times
 // calls, so 15M raw capped a whole task at about 100 calls and contradicted the 150-call scope bar (R-20261113-7).
@@ -164,7 +164,13 @@ function precheckAudit() {
 function taskAudit() {
   const logged = new Set(readJsonl('tasks-added.jsonl').map((x) => x.id));
   const misses = [];
-  for (const row of taskRows(readFileSync(join(ROOT, 'TASKS.md'), 'utf8')).filter((t) => t.n > 378)) {
+  let board = '';
+  try {
+    board = boardText(ROOT); // TASKS.md, or the store's rows when the board lives there (config/tasks.json)
+  } catch (e) {
+    console.error(`autograde: the task audit is skipped this run, the board could not be read (${String(e.message).slice(0, 160)})`);
+  }
+  for (const row of taskRows(board).filter((t) => t.n > 378)) {
     if (!logged.has(row.id)) misses.push({ kind: 'task-standard', found: `${row.id} was written without scripts/quality/task.mjs`, sig: `task:bypass:${row.id}` });
     const errs = taskErrors(row.text);
     if (errs.length) misses.push({ kind: 'task-standard', found: `${row.id}: ${errs.join('; ')}`, sig: `task:standard:${row.id}` });
