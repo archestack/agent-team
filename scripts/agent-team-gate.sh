@@ -151,14 +151,41 @@ day_issue_found() {
   gh_capped issue list -R your-org/ops --state open --search "\"$1\" in:title" --json number,title -q ".[] | select(.title == \"$1\") | .number" | head -1
 }
 
+# A shift the budget guard stopped before its commit left the work only in its worktree, and the next
+# acquire removed it with --force (T-400 part (a), 7 passing cases, lost 2026-12-03). Never drop work:
+# commit what is uncommitted (tracked changes + untracked files minus .env, images and logs) and push it,
+# with any unpushed commit, to wip/<slot>-<stamp>; the line in $QSTATE/wip-saved.log says where.
+save_wip() {
+  local wt=$1 repo=$2 br files
+  [ -e "$wt/.git" ] || return 0
+  (cd "$repo" || exit 0
+    dirty=$(git-archestack -C "$wt" status --porcelain </dev/null 2>/dev/null)
+    ahead=$(git-archestack -C "$wt" rev-list --count HEAD --not --remotes </dev/null 2>/dev/null || echo 0)
+    [ -z "$dirty" ] && [ "${ahead:-0}" = 0 ] && exit 0
+    br="wip/$(basename "$wt")-$(date -u +%m%dT%H%M)"
+    if [ -n "$dirty" ]; then
+      git-archestack -C "$wt" add --update </dev/null >/dev/null 2>&1
+      files=$(git-archestack -C "$wt" ls-files --others --exclude-standard </dev/null 2>/dev/null \
+        | grep -vE '(^|/)\.env|\.(png|jpe?g|log)$' || true)
+      [ -n "$files" ] && printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 git-archestack -C "$wt" add -- >/dev/null 2>&1
+      git-archestack -C "$wt" commit -q --no-verify -m "wip: unfinished work saved before the slot worktree was dropped" </dev/null >/dev/null 2>&1
+    fi
+    if git-archestack -C "$wt" push -q origin "HEAD:refs/heads/$br" </dev/null >/dev/null 2>&1; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$br" "$(git-archestack -C "$wt" log -1 --format=%h </dev/null 2>/dev/null)" >>"$QSTATE/wip-saved.log"
+      echo "SAVED unfinished work of $wt to $br" >&2
+    fi)
+}
+
 drop_worktree() {
   local wt
   wt=$(wt_of "$1")
+  save_wip "$wt" "$REPO"
   [ -d "$wt" ] && git-archestack worktree remove --force "$wt" </dev/null >/dev/null 2>&1
   rm -rf "$wt"
   git-archestack worktree prune </dev/null >/dev/null 2>&1
   # The slot's Studio worktree, if the shift opened one; the wrapper mounts the repo of the current directory.
   wt=$(swt_of "$1")
+  save_wip "$wt" "$STUDIO"
   [ -d "$wt" ] && (cd "$STUDIO" && git-archestack worktree remove --force "$wt" </dev/null >/dev/null 2>&1)
   rm -rf "$wt"
 }

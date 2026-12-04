@@ -142,7 +142,9 @@ export function docEvents(diff = '') {
     const f = /^\+\+\+ b\/(.+)$/.exec(l);
     if (f) { file = f[1]; continue; }
     if (file === 'agent-team/inbox.md' && /^\+- \[ \]/.test(l) && !out.includes('inbox: a new line from the owner')) out.push('inbox: a new line from the owner');
-    if (file === 'HUMAN-TASKS.md' && (/^\+- \[x\]/i.test(l) || /^\+.*bỏ\s*$/.test(l)) && !out.includes('answer: the owner answered in HUMAN-TASKS.md')) out.push('answer: the owner answered in HUMAN-TASKS.md');
+    // A dated `- [x] MM-DD · …` line is an agent moving a closed item to the done section (the duty, a probe): not an answer. the owner's answer
+    // ticks a bold `**MM-DD · N-…**` idea in place or appends `bỏ` to it.
+    if (file === 'HUMAN-TASKS.md' && !/^\+- \[x\] \d\d-\d\d /i.test(l) && (/^\+- \[x\]/i.test(l) || /^\+.*bỏ\s*$/.test(l)) && !out.includes('answer: the owner answered in HUMAN-TASKS.md')) out.push('answer: the owner answered in HUMAN-TASKS.md');
   }
   return out;
 }

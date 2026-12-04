@@ -1477,6 +1477,13 @@ cover('hqdb.mjs'); cover('queue.mjs'); cover('board.mjs'); cover('agents.mjs'); 
   ok('queue: due jobs come by priority, then age (severe redo, the owner\'s line, slot work, research)', (q1.due ?? []).map((x) => x.split(':')[0]).join() === 'r3,r1,r2', JSON.stringify(q1.due));
   ok('queue: a job that ended on the usage limit goes back to the queue until the reset; the limit is one state for every routine', q1.back === 'queued' && q1.held === false && q1.limit === 9e12 && q1.shorter === false && q1.deaths === 1, JSON.stringify(q1));
 
+  ok('coordinator: an agent moving a closed HUMAN-TASKS line to Done (dated "- [x] MM-DD ·", also ending in bỏ) is not an answer of the owner\'s; his bold idea ticked in place is',
+    j(`const c = await import(Q + '/coordinator.mjs');
+      console.log(JSON.stringify({ moved: c.docEvents('+++ b/HUMAN-TASKS.md\\n+- [x] 12-02 · Studio go-live 1/4\\n+- [x] 12-03 · N-9 bỏ'), owner: c.docEvents('+++ b/HUMAN-TASKS.md\\n+- [x] **11-27 · N-119 raise the stop**'), bo: c.docEvents('+++ b/HUMAN-TASKS.md\\n+- [ ] **11-20 · N-118 x** bỏ') }));`) .moved.length === 0, 'docEvents counted a done-line move as the owner answering');
+  ok('coordinator: the owner ticks a bold idea or ends it with bỏ: both are answers',
+    (() => { const r = j(`const c = await import(Q + '/coordinator.mjs');
+      console.log(JSON.stringify({ owner: c.docEvents('+++ b/HUMAN-TASKS.md\\n+- [x] **11-27 · N-119 raise the stop**'), bo: c.docEvents('+++ b/HUMAN-TASKS.md\\n+- [ ] **11-20 · N-118 x** bỏ') }));`); return r.owner.length === 1 && r.bo.length === 1; })(), 'a real answer of the owner\'s was ignored');
+
   // coordinator: the routine table, the pick, batching, no percentage gate
   const co = j(`const c = await import(Q + '/coordinator.mjs'); const { readFileSync } = await import('node:fs');
     const rs = c.routinesFrom(readFileSync(Q + '/install-ticks.sh', 'utf8'));
@@ -2288,6 +2295,25 @@ cover('verify-lock.mjs');
     o.limited?.includes('ffffffff:failed') && o.limited.some((x) => x.startsWith('job-')) && JSON.stringify(o.keys) === JSON.stringify(['T-1', 'N-045', 'R-20261202-1']), JSON.stringify(o));
   const qsrc = readFileSync(join(Q, 'queue.mjs'), 'utf8');
   ok('sessions: queue.mjs mirrors into sessions.mjs only inside try/catch (a sessions failure never blocks a job)', /const mirror = \(f\) => \{ try \{ f\(\); \} catch/.test(qsrc) && !/^\s*sessions\.\w+\(/m.test(qsrc), '');
+}
+
+{
+  // the model a session ran on (the owner 2026-12-04: shown on the board's Sessions page), from its transcript; an hq.db from before gets the column
+  const M = join(realpathSync(T), 'sess-model'); const P = join(M, 'projects/p'); mkdirSync(P, { recursive: true });
+  const sid = '0b1c2d3e-0000-0000-0000-000000000000'; const L = (o) => JSON.stringify(o);
+  writeFileSync(join(P, `${sid}.jsonl`), [L({ type: 'user', message: { content: 'work T-7' } }),
+    ...[1, 2].map(() => L({ type: 'assistant', message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'ok' }] } })),
+    L({ type: 'assistant', message: { model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'ok' }] } }),
+    L({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'limit' }] } })].join('\n'));
+  const r = spawnSync('node', ['--input-type=module', '-e', `const h = await import(${JSON.stringify(join(Q, 'hqdb.mjs'))});
+    h.open(); h.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, routine TEXT NOT NULL, status TEXT NOT NULL, reason TEXT, prompt TEXT, job_id INTEGER, summary TEXT, result TEXT, created_at TEXT NOT NULL, started_at TEXT, ended_at TEXT, updated_at TEXT NOT NULL)');
+    const s = await import(${JSON.stringify(join(Q, 'sessions.mjs'))});
+    s.started({ id: '${sid}', routine: 'shift', reason: 'slot' }); s.ended('${sid}', { note: 'done' });
+    console.log(JSON.stringify({ model: s.detail('${sid}').model, board: s.boardList()[0]?.model, drawer: s.boardDetail('${sid}')?.model }));`],
+  { encoding: 'utf8', env: { ...process.env, HQ_DB: join(M, 'hq.db'), HQ_TRANSCRIPTS: join(M, 'projects'), AGENT_TEAM_QUALITY: join(M, 'q') } });
+  let o; try { o = JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { o = { error: (r.stdout + r.stderr).slice(-400) }; }
+  ok('sessions: the model a session ran on comes from its transcript (most used first, no <synthetic>), reaches the board list and drawer, and an old hq.db gets the column',
+    o.model === 'claude-opus-5-5, claude-haiku-5-5' && o.board === o.model && o.drawer === o.model, JSON.stringify(o));
 }
 
 {
