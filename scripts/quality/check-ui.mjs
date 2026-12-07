@@ -9,7 +9,7 @@
 //   - a table row or cell taken out of table layout, or (at 1280 px) a .table-wrap table wider than its box
 //   - a JavaScript error on the page
 //   - a scenario's `visible: { selector, count }` that does not match (optional `phone: true` = 375 px wide,
-//     `click: <selector>` = click it first, `min: N` = at least N instead of exactly `count`)
+//     `click: <selector>` = click it first, `min: N` = at least N instead of exactly `count`, `max: N` = at most N)
 // Exit 1 with one line per problem. The browser is installed once if missing (watch.mjs launch).
 //   node scripts/quality/check-ui.mjs --live [--if-due]   the same on the live site (shift start runs it; see liveSweep)
 import { createReadStream, existsSync, statSync } from 'node:fs';

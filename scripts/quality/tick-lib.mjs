@@ -88,6 +88,10 @@ export function expectationsFor(routine, text = '') {
 export const ROUTINE_MCP = JSON.stringify({ mcpServers: { playwright: { type: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp'], env: {} } } });
 export const mcpArgs = (routine) => (routine === 'archestack-scout' ? ['--strict-mcp-config'] : ['--strict-mcp-config', '--mcp-config', ROUTINE_MCP]);
 
+/** Auto-memory off for unattended sessions (token-cost duty 2026-12-04): the owner's per-project MEMORY.md and the memory instructions were
+ * 4.8k of a 33.5k first call (measured with a bare `claude -p`, 28.7k with this variable). A routine's rules live in the repo, not in the owner's notes. */
+export const ROUTINE_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
+
 /** `claude -p` under launchd cannot read the login Keychain ("Not logged in"): pass the long-lived token from the repo's gitignored .env, as the FN tick does. */
 export function claudeAuth(envText = '') {
   const m = /^CLAUDE_CODE_OAUTH_TOKEN=(.+)$/m.exec(envText);

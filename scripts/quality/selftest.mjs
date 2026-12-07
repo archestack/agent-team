@@ -1432,6 +1432,9 @@ const tc_dig = tc_lib.expectationsFor('archestack-autopilot-20m', tc_exp);
 ok('token-cost: a working routine gets the EXPECTATIONS digest (every E id, E7 whole, the conflict order), the graders the whole file',
   tc_dig.length < tc_exp.length / 2 && [...tc_exp.matchAll(/^## (E\d+) /gm)].every((m) => tc_dig.includes(`${m[1]} `)) && tc_dig.includes((/^## E7 [^\n]*\n([^\n]+)/m.exec(tc_exp) ?? [])[1] ?? 'E7 missing') && /Conflict order/.test(tc_dig)
   && tc_lib.expectationsFor('archestack-supervisor', tc_exp) === tc_exp && tc_lib.expectationsFor('archestack-scout', tc_exp) === tc_exp && tc_lib.expectationsFor('archestack-studio', '') === '');
+ok('token-cost: a tick session starts without the auto-memory of the owner\'s notes (4.8k tokens of the first call)',
+  tc_lib.ROUTINE_ENV.CLAUDE_CODE_DISABLE_AUTO_MEMORY === '1' && /\.\.\.ROUTINE_ENV, ARCHESTACK_ROUTINE/.test(readFileSync(join(Q, 'tick.mjs'), 'utf8')));
+
 ok('token-cost: routines start with only the Playwright MCP server, the scout with none',
   JSON.stringify(tc_lib.mcpArgs('archestack-scout')) === '["--strict-mcp-config"]' && tc_lib.mcpArgs('archestack-autopilot-20m')[0] === '--strict-mcp-config'
   && Object.keys(JSON.parse(tc_lib.mcpArgs('archestack-autopilot-20m')[2]).mcpServers).join() === 'playwright' && /extra = mcpArgs\(routine\)/.test(readFileSync(join(Q, 'tick.mjs'), 'utf8')));
@@ -1672,6 +1675,13 @@ cover('lead.mjs');
   };
   state.runs.push(run(1, 'found: T-9 next piece · did: no change · Advanced: none, waits on the owner or studio PR 713'));
   const sg = Ld.signals(state, now); const keys = sg.map((x) => x.key);
+  ok('lead blockers: a lead report\'s own Expect claim or signal key does not cite the blocker it watches (#1625)',
+    !Ld.outcome({ did: 'verdicts x3 · Expect: gone blocker:#1607 @+6h · Advanced: none' }).blockers.includes('#1607') && Ld.outcome({ did: 'tried: #1607 · Advanced: none' }).blockers.includes('#1607'));
+
+  const gs = Ld.signals({ ...state, runs: [...state.runs, ...[3, 2, 1].map((h) => run(h, 'did: no change · Advanced: none, waits on #1660 merge'))] }, now).map((x) => x.key);
+  ok('lead signals: a blocker PR that is no longer open in a repo we read (merged or closed) is not stuck; an open one still is (2026-12-03: blocker:#1660 flagged after its merge)',
+    !gs.includes('blocker:#1660') && gs.includes('blocker:studio#713'), gs.join(' '));
+
   ok('lead signals: a red PR older than 24 h is a pr-red signal (9 red PRs sat unseen 2026-12-03); a young or draft one is not',
     keys.includes('pr-red:#6') && !keys.includes('pr-red:#5') && !keys.includes('pr-red:#7') && !keys.includes('pr-red:studio#713'), keys.join(' '));
 

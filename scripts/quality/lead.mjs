@@ -45,7 +45,8 @@ export function outcome(run) {
   // the structured result decides when the report has one; the prose is read only for rows written without it
   const thin = run?.result ? run.result === 'no-change' : /(^|[·;:.]\s*)(did:\s*)?(skipped|no change)\b/i.test(did);
   const noop = /advanced:\s*none/i.test(did) || (thin && !merged);
-  const text = `${run?.item ?? ''} ${did}`;
+  // a lead's own claim ("Expect: gone blocker:#1607 @+6h") names the blocker it watches, not one that holds it (#1625, 2026-11-30)
+  const text = `${run?.item ?? ''} ${did}`.replace(/\bExpect:[^·]*/gi, ' ').replace(/\b(blocker|redo|miss|job|pr|pr-red):\S+/gi, ' ');
   const b = new Set();
   for (const m of text.matchAll(/\b(?:(studio|hq|mcp)\s*)?(?:PR\s*#?|#)(\d{2,5})\b/gi)) b.add(`${(m[1] ?? 'hq').toLowerCase()}#${m[2]}`);
   for (const m of text.matchAll(/\b([NT]-\d+)\b/g)) b.add(m[1]);
@@ -246,7 +247,10 @@ export function signals(state = {}, nowMs = Date.now()) {
   if (streak >= L.streak || (shifts.length >= L.minRuns && noops.length / shifts.length > L.share)) out.push({ kind: 'NOOP', key: 'noop', evidence: `${noops.length} of the last ${shifts.length} shift runs moved nothing (the last ${streak} in a row); newest: ${String(noops.at(-1)?.r.did ?? '').slice(-120)}`, since: noops[0]?.r.at ?? iso(nowMs) });
   const cited = new Map(); const dated = new Set([...(state.high ?? []).filter((x) => x.kind === 'WAIT' || x.kind === 'BLOCKED').map((x) => x.id), ...(state.waiting ?? [])]);
   // a no-op run lists every row it looked at: a row whose only step is a dated read, or one marked `wait on:`, is waiting, not stuck (2026-11-28: T-394; 11-29: T-364)
-  for (const r of day) { const o = outcome(r); if (o.outcome !== 'noop') continue; for (const b of o.blockers) if (!dated.has(b)) cited.set(b, [...(cited.get(b) ?? []), r]); }
+  // a cited PR of a repo we read that is no longer open (merged or closed) is not stuck: 2026-12-03 blocker:#1660 stayed 'still there' after its merge, and the lead's claim on it was judged MISS
+  const read = new Set((state.prs ?? []).map((p) => p.repo)); const open = new Set((state.prs ?? []).map((p) => `${p.repo}#${p.number}`));
+  const gone = (b) => { const m = /^(\w+)#\d+$/.exec(b); return Boolean(m) && read.has(m[1]) && !open.has(b); };
+  for (const r of day) { const o = outcome(r); if (o.outcome !== 'noop') continue; for (const b of o.blockers) if (!dated.has(b) && !gone(b)) cited.set(b, [...(cited.get(b) ?? []), r]); }
   // the most cited first, at most L.blockers: a no-op run lists every row it looked at, the ones repeated most are what holds the team
   for (const [b, rs] of [...cited].filter(([, rs]) => rs.length >= L.cited).sort((x, y) => y[1].length - x[1].length).slice(0, L.blockers)) out.push({ kind: 'BLOCKER', key: `blocker:${b}`, evidence: `${b} named by ${rs.length} no-op runs in ${L.windowH} h and still there (${rs.at(-1).run_id}: ${String(rs.at(-1).did).slice(-100)})`, since: rs[0].at });
   for (const it of redoState(state.redo ?? [])) {

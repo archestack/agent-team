@@ -20,7 +20,7 @@ import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSy
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ROOT } from './lib.mjs';
-import { buildPrompt, claudeAuth, dueSlot, expectationsFor, mcpArgs, mergeState, parseGate, scoutGate, slotsOf, watchdogAlerts } from './tick-lib.mjs';
+import { buildPrompt, claudeAuth, ROUTINE_ENV, dueSlot, expectationsFor, mcpArgs, mergeState, parseGate, scoutGate, slotsOf, watchdogAlerts } from './tick-lib.mjs';
 
 const args = process.argv.slice(2);
 const routine = args[0];
@@ -189,7 +189,7 @@ if (gate.verdict === 'GO' || gate.verdict === 'JOBS') {
   const extra = mcpArgs(routine);
   // HQ_WORKDIR: the shared checkout the sessions work in; ROOT may be the coordinator's runtime clone (install-coordinator.sh)
   const child = spawn('claude', ['-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions', '--session-id', sessionId, '--name', `[Archestack] ${routine} · ${cur}`, ...extra],
-    { cwd: process.env.HQ_WORKDIR || ROOT, detached: true, stdio: ['ignore', out, out], env: { ...process.env, ARCHESTACK_ROUTINE: routine, ARCHESTACK_AGENT: '1', ...(jobId ? { ARCHESTACK_JOB: String(jobId) } : {}), ...claudeAuth(envText) } });
+    { cwd: process.env.HQ_WORKDIR || ROOT, detached: true, stdio: ['ignore', out, out], env: { ...process.env, ...ROUTINE_ENV, ARCHESTACK_ROUTINE: routine, ARCHESTACK_AGENT: '1', ...(jobId ? { ARCHESTACK_JOB: String(jobId) } : {}), ...claudeAuth(envText) } });
   child.unref();
   state.runs.push({ sessionId, pid: child.pid, startedAt: new Date().toISOString(), status: 'running', slot, log: runLog, ...(jobId ? { job: Number(jobId) } : {}) });
   save();

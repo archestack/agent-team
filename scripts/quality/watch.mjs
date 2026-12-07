@@ -83,7 +83,10 @@ export async function launch(chromium, timeoutMs) {
 
 // Optional on `visible`: `phone: true` opens the page at 375 px (the phone-only caps of T-391 do not exist at 1280),
 // `click: <selector>` clicks the first match before counting (a "Show all" button must reveal its rows), `min: N`
-// replaces `count` with "at least N" (a row total that moves with the data).
+// replaces `count` with "at least N" (a row total that moves with the data), `max: N` adds "at most N" (R-20261204-6:
+// a search for one project showed 2 rows the day it was written and 3 the day the data grew, and the exact count
+// failed a deploy; `min: 1, max: 10` still fails when the filter shows every row). Never hardcode a count that the
+// data moves: use min, or min and max.
 export const viewportFor = (v) =>
   v?.phone ? { width: 375, height: 800 } : { width: 1280, height: 900 };
 // R-20261130-21: a page script that fetches more rows (a long ranking's later pages, /browse/'s rest) finishes
@@ -92,7 +95,7 @@ export const viewportFor = (v) =>
 // a page that really is short still fails, after the wait.
 export async function visibleProblem(
   page,
-  { selector, count, min, click },
+  { selector, count, min, max, click },
   waitMs = 8_000,
   stepMs = 250,
 ) {
@@ -101,11 +104,17 @@ export async function visibleProblem(
   const deadline = Date.now() + waitMs;
   for (;;) {
     const n = await page.locator(selector).filter({ visible: true }).count();
-    if (min !== undefined ? n >= min : n === count) return null;
+    const ranged = min !== undefined || max !== undefined;
+    if (ranged ? n >= (min ?? 0) && n <= (max ?? Infinity) : n === count) return null;
     if (Date.now() >= deadline) {
-      return min !== undefined
-        ? `${n} visible "${selector}", expected at least ${min}${suffix}`
-        : `${n} visible "${selector}", expected ${count}${suffix}`;
+      const want = !ranged
+        ? `${count}`
+        : max === undefined
+          ? `at least ${min}`
+          : min === undefined
+            ? `at most ${max}`
+            : `${min} to ${max}`;
+      return `${n} visible "${selector}", expected ${want}${suffix}`;
     }
     await page.waitForTimeout(stepMs);
   }
