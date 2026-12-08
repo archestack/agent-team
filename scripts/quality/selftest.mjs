@@ -390,15 +390,15 @@ for (const [f, max] of Object.entries(BUDGETS)) {
 // ---- tick.mjs: the launchd tick runs the no-model gate before any `claude -p` (agent-team/routines/README.md) ----
 
 const tickT = join(T, 'tick');
-const tick = (routine, now, gate, argv = []) => spawnSync('node', [join(Q, 'tick.mjs'), routine, ...argv, '--dry'], { encoding: 'utf8', env: { ...env, TICK_STATE: tickT, TICK_NOW: now, TICK_GATE: `printf '%s\\n' '${gate}'` } });
+const tick = (routine, now, gate, argv = []) => spawnSync('node', [join(Q, 'tick.mjs'), routine, ...argv, '--dry'], { encoding: 'utf8', env: { ...env, HQ_DB: join(tickT, 'hq.db'), HQ_MAX_DAILY_SESSIONS: '10', TICK_STATE: tickT, TICK_NOW: now, TICK_GATE: `printf '%s\\n' '${gate}'` } });
 const SHIFT_ARGS = ['--minutes', '7,37'];
 ok('tick: FULL gate -> gated, no model', tick('archestack-autopilot-20m', '2026-11-19 10:08', 'FULL (3 shifts running, ages 5 min)', SHIFT_ARGS).stdout.startsWith('would gate'));
 ok('tick: STOP gate -> gated', tick('archestack-autopilot-20m', '2026-11-19 10:08', 'STOP: STOP file', SHIFT_ARGS).stdout.startsWith('would gate'));
 ok('tick: HQ_PAUSED=true -> paused before the gate, even on GO', spawnSync('node', [join(Q, 'tick.mjs'), 'archestack-autopilot-20m', ...SHIFT_ARGS, '--dry'], { encoding: 'utf8', env: { ...env, HQ_PAUSED: 'true', TICK_STATE: tickT, TICK_NOW: '2026-11-19 10:08', TICK_GATE: "printf '%s\\n' 'GO (1 of 3 slots taken)'" } }).stdout.startsWith('would pause archestack-autopilot-20m'));
 ok('tick: GO gate -> would start', tick('archestack-autopilot-20m', '2026-11-19 10:08', 'GO (1 of 3 slots taken)', SHIFT_ARGS).stdout.startsWith('would start archestack-autopilot-20m: slot 2026-11-19 10:07'));
 ok('tick: no slot due before the first slot -> silent', tick('archestack-supervisor', '2026-11-19 03:10', 'JOBS x', ['--at', '03:50,07:50']).stdout === '');
-ok('tick: supervisor IDLE -> gated', tick('archestack-supervisor', '2026-11-19 07:55', 'IDLE nothing new', ['--at', '03:50,07:50']).stdout.startsWith('would gate'));
-ok('tick: supervisor JOBS -> would start', tick('archestack-supervisor', '2026-11-19 07:55', 'JOBS 2 runs', ['--at', '03:50,07:50']).stdout.startsWith('would start archestack-supervisor'));
+ok('tick: supervisor IDLE -> gated', tick('archestack-supervisor', '2026-11-19 08:05', 'IDLE nothing new', ['--at', '03:50,07:50']).stdout.startsWith('would gate'));
+ok('tick: supervisor JOBS -> would start', tick('archestack-supervisor', '2026-11-19 08:05', 'JOBS 2 runs', ['--at', '03:50,07:50']).stdout.startsWith('would start archestack-supervisor'));
 ok('tick: studio GO -> would start', tick('archestack-studio', '2026-11-23 10:50', 'GO studio behind=3 open=1 prod-check=fresh', ['--at', '10:45']).stdout.startsWith('would start archestack-studio'));
 ok('tick: studio IDLE -> gated, no model', tick('archestack-studio', '2026-11-23 12:50', 'IDLE studio behind=0 open=0 prod-check=fresh', ['--at', '12:45']).stdout.startsWith('would gate'));
 ok('tick: an error gate never starts a model', !tick('archestack-autopilot-20m', '2026-11-19 10:08', 'oops', SHIFT_ARGS).stdout.startsWith('would start'));
@@ -968,9 +968,9 @@ const lib2 = await import(join(Q, 'tick-lib.mjs'));
 ok('tick-lib: the scout runs weekly and only with measured pain', lib2.scoutGate({ now: NOW, flags: ['NOOP'], lastStart: at(24 * 7) }).verdict === 'GO' && lib2.scoutGate({ now: NOW, flags: [], lastStart: null }).verdict === 'IDLE' && lib2.scoutGate({ now: NOW, flags: ['NOOP'], lastStart: at(24 * 2) }).verdict === 'IDLE' && lib2.scoutGate({ now: NOW, flags: ['NOOP'], stopped: true }).verdict === 'STOP');
 ok('tick-lib: the watchdog alerts on a missing 12 h cycle and on drift, from outside the supervisor', lib2.watchdogAlerts({ now: NOW, lastReview: at(30), driftLines: [] })[0]?.startsWith('EVOLVE-MISSING') && lib2.watchdogAlerts({ now: NOW, lastReview: at(13), driftLines: ['changed x'] })[0]?.startsWith('PROTECTED-DRIFT') && lib2.watchdogAlerts({ now: NOW, lastReview: at(5), driftLines: [] }).length === 0);
 put('effectiveness.jsonl', [{ at: ago(1), flags: ['PROTECTED-DRIFT'] }]);
-ok('tick: the scout tick gates with no model when nothing is measured as wrong', tick('archestack-scout', '2026-11-19 04:25', 'x', ['--at', '04:20']).stdout.startsWith('would gate'));
+ok('tick: the scout tick gates with no model when nothing is measured as wrong', tick('archestack-scout', '2026-11-19 08:25', 'x', ['--at', '08:20']).stdout.startsWith('would gate'));
 put('effectiveness.jsonl', [{ at: ago(1), flags: ['NOOP'] }]);
-ok('tick: the scout tick starts a session when a flag is open', tick('archestack-scout', '2026-11-19 04:25', 'x', ['--at', '04:20']).stdout.startsWith('would start archestack-scout'));
+ok('tick: the scout tick starts a session when a flag is open', tick('archestack-scout', '2026-11-19 08:25', 'x', ['--at', '08:20']).stdout.startsWith('would start archestack-scout'));
 put('effectiveness.jsonl', []);
 const mtick = join(T, 'mtick');
 mkdirSync(join(metricsHome, '.claude/projects', slug), { recursive: true });
@@ -1464,7 +1464,7 @@ cover('hqdb.mjs'); cover('queue.mjs'); cover('board.mjs'); cover('agents.mjs'); 
   writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "${STUB_CLAUDE_SAYS:-session ran}"\n');
   for (const b of ['open', 'osascript']) writeFileSync(join(bin, b), '#!/bin/sh\nexit 0\n');
   for (const b of ['claude', 'open', 'osascript']) chmodSync(join(bin, b), 0o755);
-  const cenv = { ...env, HQ_DB: join(C, 'hq.db'), AGENT_TEAM_QUALITY: join(C, 'q'), AGENT_TEAM_LOCKS: join(C, 'locks'), TICK_STATE: join(C, 'tick'), AGENT_TEAM_RUNNER: join(C, 'runner'), PATH: `${bin}:${process.env.PATH}`, TICK_GATE: "printf '%s\\n' 'GO (0 of 3 slots taken)'" };
+  const cenv = { ...env, TICK_NOW: new Date().toLocaleString('sv-SE').slice(0, 10) + ' 10:10', HQ_MAX_DAILY_SESSIONS: '10', HQ_DB: join(C, 'hq.db'), AGENT_TEAM_QUALITY: join(C, 'q'), AGENT_TEAM_LOCKS: join(C, 'locks'), TICK_STATE: join(C, 'tick'), AGENT_TEAM_RUNNER: join(C, 'runner'), PATH: `${bin}:${process.env.PATH}`, TICK_GATE: "printf '%s\\n' 'GO (0 of 3 slots taken)'" };
   // run a module snippet in a child: lib.mjs reads the state folders from the environment when it is imported
   const js = (code, extra = {}) => { const r = spawnSync('node', ['--input-type=module', '-e', `const Q = ${JSON.stringify(Q)};\n${code}`], { encoding: 'utf8', env: { ...cenv, ...extra }, timeout: 120000 }); return (r.stdout || '') + (r.status ? `\nEXIT ${r.status} ${r.stderr}` : ''); };
   const j = (code, extra) => { const o = js(code, extra); try { return JSON.parse(o.trim().split('\n').at(-1)); } catch { return { error: o.slice(-400) }; } };
@@ -1601,7 +1601,7 @@ cover('hqdb.mjs'); cover('queue.mjs'); cover('board.mjs'); cover('agents.mjs'); 
     const flowOut = spawnSync('node', [join(Q, 'hq.mjs'), 'flow'], { encoding: 'utf8', env: cenv }).stdout;
     ok('hq flow: the stages with their agents and the run awaiting QA', /Independent QA:/.test(flowOut) && /archestack-supervisor \[reviewer, sonnet\] queued · reviewed by owner · job #\d+: qa shift-s1@t \(waits: gathering/.test(flowOut) && /Awaiting QA: 1/.test(flowOut), flowOut.slice(0, 600));
     // a session that only prints the seat's limit message: the job goes back to the queue and nothing else starts until the reset
-    const e3 = j(`const q0 = await import(Q + '/queue.mjs'); q0.enqueue({ routine: 'archestack-autopilot-20m', reason: 'redo R-9', priority: 1 }); ${once}`, { STUB_CLAUDE_SAYS: "You've hit your weekly limit · resets 11pm (Asia/Saigon)" });
+    const e3 = j(`const q0 = await import(Q + '/queue.mjs'); q0.enqueue({ routine: 'archestack-autopilot-20m', reason: 'redo R-9', priority: 1 }); ${once}`, { TICK_NOW: today + ' 12:00', STUB_CLAUDE_SAYS: "You've hit your weekly limit · resets 11pm (Asia/Saigon)" });
     spawnSync('sleep', ['1']);
     const e4 = j(`const q0 = await import(Q + '/queue.mjs'); q0.enqueue({ routine: 'archestack-studio', reason: 'slot 10:45', priority: 2 }); ${once}`);
     {
@@ -1778,9 +1778,10 @@ cover('lead.mjs');
   const E = join(realpathSync(T), 'lead-e2e'); const ebin = join(E, 'bin');
   for (const d of [ebin, join(E, 'q'), join(E, 'locks'), join(E, 'tick/runs')]) mkdirSync(d, { recursive: true });
   for (const b of ['claude', 'open', 'osascript']) { writeFileSync(join(ebin, b), '#!/bin/sh\nexit 0\n'); chmodSync(join(ebin, b), 0o755); }
-  const eenv = { ...env, HQ_DB: join(E, 'hq.db'), AGENT_TEAM_QUALITY: join(E, 'q'), AGENT_TEAM_LOCKS: join(E, 'locks'), TICK_STATE: join(E, 'tick'), AGENT_TEAM_RUNNER: join(E, 'runner'), PATH: `${ebin}:${process.env.PATH}`, TICK_GATE: "printf '%s\\n' 'IDLE test: no session'" };
+  const leadClock = new Date().toLocaleString('sv-SE').slice(0, 10) + ' 10:10';
+  const eenv = { ...env, TICK_NOW: leadClock, HQ_MAX_DAILY_SESSIONS: '10', HQ_DB: join(E, 'hq.db'), AGENT_TEAM_QUALITY: join(E, 'q'), AGENT_TEAM_LOCKS: join(E, 'locks'), TICK_STATE: join(E, 'tick'), AGENT_TEAM_RUNNER: join(E, 'runner'), PATH: `${ebin}:${process.env.PATH}`, TICK_GATE: "printf '%s\\n' 'IDLE test: no session'" };
   const allSlots = Array.from({ length: 24 * 60 }, (_, i) => `${new Date().toLocaleString('sv-SE').slice(0, 10)} ${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}`);
-  for (const r of ['archestack-autopilot-20m', 'archestack-supervisor', 'archestack-scout', 'archestack-studio', 'archestack-lead']) writeFileSync(join(E, 'tick', `${r}.json`), JSON.stringify({ runs: [], slots: allSlots.filter((k) => /:(07|37|20|45|50)$/.test(k) && k <= new Date().toLocaleString('sv-SE').slice(0, 16)).slice(-100), watchdogAt: new Date().toISOString() })); // only slots up to now, the 100 the tick keeps: with the whole day (120 keys) the tick's slice(-100) dropped 00:00-03:59, so this case failed every night until 04:07
+  for (const r of ['archestack-autopilot-20m', 'archestack-supervisor', 'archestack-scout', 'archestack-studio', 'archestack-lead']) writeFileSync(join(E, 'tick', `${r}.json`), JSON.stringify({ runs: [], slots: allSlots.filter((k) => /:(07|37|20|45|50)$/.test(k) && k <= leadClock).slice(-100), watchdogAt: new Date().toISOString() })); // only slots up to now, the 100 the tick keeps: with the whole day (120 keys) the tick's slice(-100) dropped 00:00-03:59, so this case failed every night until 04:07
   writeFileSync(join(E, 'q/health-probe.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ok: true, failing: [] })}\n`);
   writeFileSync(join(E, 'q/runs.jsonl'), [3, 2, 1].map((m) => JSON.stringify({ ...run(0, idle), at: new Date(Date.now() - m * 60e3).toISOString(), run_id: `shift-s1@m${m}` })).join('\n') + '\n');
   const once2 = `const c = await import(${JSON.stringify(join(Q, 'coordinator.mjs'))}); const q = await import(${JSON.stringify(join(Q, 'queue.mjs'))}); const h = await import(${JSON.stringify(join(Q, 'hqdb.mjs'))});
@@ -2387,6 +2388,63 @@ ok('coverage: every quality script has selftest cases', missing.length === 0, mi
     fn.length > 0 && skips('duty token-cost @hq') === 'skip' && skips('row T-9 @hq + redo R-1 @hq') === 'skip' && skips('') === 'print' && skips('slot 10:07') === 'print'
     && skips('duty a @hq + slot 10:07') === 'print' && skips('inbox x @owner') === 'print' && skips('qa x') === 'print'
     && /if job_names_work; then\n\s+high=""/.test(gsrcJ));
+}
+
+
+// ---- daily session budget: exercise the actual launcher with a local model stub ----
+{
+  const budget = join(T, 'session-limit');
+  const bin = join(budget, 'bin');
+  const tickState = join(budget, 'tick');
+  const quality = join(budget, 'quality');
+  for (const folder of [bin, tickState, quality]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(quality, 'health-probe.jsonl'), JSON.stringify({ at: new Date().toISOString(), ok: true, failing: [] }) + '\n');
+  const shift = 'archestack-autopilot-20m';
+  const studio = 'archestack-studio';
+  for (const routine of [shift, studio]) {
+    writeFileSync(join(tickState, routine + '.json'), JSON.stringify({ watchdogAt: new Date().toISOString() }));
+  }
+  const fixture = { ...env, HQ_DB: join(budget, 'hq.db'), TICK_STATE: tickState, AGENT_TEAM_QUALITY: quality,
+    PATH: bin + ':' + process.env.PATH, HQ_WORKDIR: ROOT };
+  delete fixture.HQ_MAX_DAILY_SESSIONS;
+  const run = (clock, routine = shift, verdict = 'GO named task', overrides = {}, extra = ['--job', '1', '--reason', 'row T-1']) => {
+    const result = spawnSync(process.execPath, [join(Q, 'tick.mjs'), routine, ...extra], { encoding: 'utf8', timeout: 10_000,
+      env: { ...fixture, TICK_NOW: clock, TICK_GATE: "printf '%s\\n' '" + verdict + "'", ...overrides } });
+    return result.stdout + (result.status ? result.stderr : '');
+  };
+  const early = run('2026-12-08 07:59');
+  const idle = run('2026-12-08 08:00', shift, 'IDLE no target');
+  const times = ['08:00', '09:12', '10:24', '11:36', '12:48', '14:00', '15:12', '16:24', '17:36', '18:48'];
+  const first = run('2026-12-08 ' + times[0]);
+  const paced = run('2026-12-08 09:11', studio);
+  const starts = [first, ...times.slice(1).map((time, index) => run('2026-12-08 ' + time, index % 2 ? shift : studio))];
+  const over = run('2026-12-08 19:59', studio);
+  const late = run('2026-12-08 20:00');
+  const newDay = run('2026-12-09 08:00', studio);
+  ok('daily sessions: an idle gate is free, the UTC+7 window and 72-minute spacing are enforced, and ten shared starts survive fresh launcher processes',
+    /SESSION_WAIT outside/.test(early) && /GATED IDLE/.test(idle) && /SESSION_WAIT next start at 09:12/.test(paced)
+    && starts.every((output) => /^STARTED /m.test(output)) && /daily session limit reached \(10\/10 used\)/.test(over)
+    && /SESSION_WAIT outside/.test(late) && /^STARTED /m.test(newDay), JSON.stringify([early, idle, starts, paced, over, late, newDay]));
+  const bad = run('2026-12-09 09:30', shift, 'GO named task', { HQ_MAX_DAILY_SESSIONS: '2.5' });
+  const stopped = run('2026-12-09 09:30', shift, 'GO named task', { HQ_MAX_DAILY_SESSIONS: '0' });
+  const lowered = run('2026-12-09 10:00', shift, 'GO named task', { HQ_MAX_DAILY_SESSIONS: '1' });
+  const legacy = run('2026-12-09 20:05', shift, 'GO named task', {}, ['--at', '20:00', '--dry']);
+  ok('daily sessions: the env override can lower the existing cap or pause starts, invalid config fails closed, and rollback ticks follow the same window',
+    /must be a non-negative integer/.test(bad) && /disabled/.test(stopped) && /daily session limit reached \(1\/1 used\)/.test(lowered)
+    && /SESSION_WAIT outside/.test(legacy), JSON.stringify([bad, stopped, lowered, legacy]));
+  const concurrent = (routine) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(Q, 'tick.mjs'), routine, '--job', '2', '--reason', 'row T-2'], {
+      env: { ...fixture, TICK_NOW: '2026-12-10 08:00', TICK_GATE: "printf '%s\\n' 'GO named task'" },
+    });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.on('close', () => resolve(output));
+  });
+  const race = await Promise.all([concurrent(shift), concurrent(studio)]);
+  ok('daily sessions: two routine launchers racing for the same start reserve it at most once',
+    race.filter((output) => /^STARTED /m.test(output)).length === 1
+    && race.filter((output) => /SESSION_WAIT next start at 09:12/.test(output)).length === 1, JSON.stringify(race));
 }
 
 rmSync(T, { recursive: true, force: true });

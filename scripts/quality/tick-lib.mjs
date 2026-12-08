@@ -55,6 +55,8 @@ export function buildPrompt(routine, file, body, gateOut, expectations = '', job
   return `<scheduled-task name="${routine}" file="${file}">
 This is an automated run of a scheduled task. The user is not present to answer questions. For implementation details, execute autonomously without asking clarifying questions — make reasonable choices and note them in your output.
 
+Before using tools, name the job's measurable outcome and the evidence that will count as done. Work on that outcome within this session. Report what changed, or the exact blocker and next action.
+
 ${text}${expectations ? `\n\nEXPECTATIONS (the owner's standard, EXPECTATIONS.md; every report's DID ends with "Advanced: E<n>" or "Advanced: none, <why>"):\n${expectations.trim()}` : ''}
 
 GATE (already run by the tick, no model; do not run it again):

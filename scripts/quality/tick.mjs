@@ -20,6 +20,7 @@ import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSy
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ROOT } from './lib.mjs';
+import { dailySessions } from './hqdb.mjs';
 import { buildPrompt, claudeAuth, ROUTINE_ENV, dueSlot, expectationsFor, mcpArgs, mergeState, parseGate, scoutGate, slotsOf, watchdogAlerts } from './tick-lib.mjs';
 
 const args = process.argv.slice(2);
@@ -114,7 +115,8 @@ function watchdog() {
 // HQ_PAUSED (the owner 2026-11-24): one true/false switch pauses all of HQ. This process's env wins, else the repo's .env; `pnpm hq:pause on|off`
 // sets both it and the repo variable the scheduled workflows read. Paused: no probe, no watchdog (a paused cycle is not a miss), no slot starts a
 // run; runs already going still end or time out below.
-const envText = existsSync(join(ROOT, '.env')) ? readFileSync(join(ROOT, '.env'), 'utf8') : '';
+const readEnv = () => existsSync(join(ROOT, '.env')) ? readFileSync(join(ROOT, '.env'), 'utf8') : '';
+const envText = readEnv();
 const pausedVal = process.env.HQ_PAUSED ?? envText.match(/^HQ_PAUSED=["']?([A-Za-z0-9]+)/m)?.[1] ?? '';
 const paused = /^(true|1|on|yes)$/i.test(pausedVal);
 // The health probe (no model, E2): the script keeps its own 15-minute throttle, so any tick may call it.
@@ -159,6 +161,16 @@ if (paused) {
   process.exit(0);
 }
 
+function budgetNow(reserve = false) {
+  const budget = dailySessions({ envText: reserve ? readEnv() : envText, reserve });
+  if (!budget.why) return;
+  if (jobId || dry) console.log('SESSION_WAIT ' + budget.why);
+  log('session waits: ' + budget.why);
+  process.exit(0);
+}
+
+budgetNow();
+
 // The scout's gate is computed here (no shell gate): weekly, and only with measured pain (effectiveness.jsonl's last snapshot).
 function scoutVerdict() {
   const q = process.env.AGENT_TEAM_QUALITY ?? join(homedir(), '.local/state/archestack-hq/quality');
@@ -181,6 +193,7 @@ if (gate.verdict === 'GO' || gate.verdict === 'JOBS') {
   const expFile = join(ROOT, 'EXPECTATIONS.md');
   const prompt = buildPrompt(routine, file, readFileSync(file, 'utf8'), gateOut, existsSync(expFile) ? expectationsFor(routine, readFileSync(expFile, 'utf8')) : '', jobReason);
   if (dry) { console.log(`would start ${routine}: slot ${slot}, gate ${gate.line}`); process.exit(0); }
+  budgetNow(true);
   const sessionId = randomUUID();
   const runLog = join(dir, 'runs', `${day}T${cur.replace(':', '')}-${routine}-${sessionId.slice(0, 8)}.log`);
   const out = openSync(runLog, 'a');
@@ -188,7 +201,7 @@ if (gate.verdict === 'GO' || gate.verdict === 'JOBS') {
   // when it errs. MCP: only Playwright (tick-lib mcpArgs); the scout gets no connectors at all (--strict-mcp-config with no config file).
   const extra = mcpArgs(routine);
   // HQ_WORKDIR: the shared checkout the sessions work in; ROOT may be the coordinator's runtime clone (install-coordinator.sh)
-  const child = spawn('claude', ['-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions', '--session-id', sessionId, '--name', `[Archestack] ${routine} · ${cur}`, ...extra],
+  const child = spawn('claude', ['-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions', '--disallowedTools', 'Agent,Task', '--session-id', sessionId, '--name', `[Archestack] ${routine} · ${cur}`, ...extra],
     { cwd: process.env.HQ_WORKDIR || ROOT, detached: true, stdio: ['ignore', out, out], env: { ...process.env, ...ROUTINE_ENV, ARCHESTACK_ROUTINE: routine, ARCHESTACK_AGENT: '1', ...(jobId ? { ARCHESTACK_JOB: String(jobId) } : {}), ...claudeAuth(envText) } });
   child.unref();
   state.runs.push({ sessionId, pid: child.pid, startedAt: new Date().toISOString(), status: 'running', slot, log: runLog, ...(jobId ? { job: Number(jobId) } : {}) });

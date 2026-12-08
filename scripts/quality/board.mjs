@@ -214,7 +214,7 @@ export function snapshot(nowMs = Date.now()) {
   const sources = sourceHealth(nowMs); const queued = jobsOf('queued'); const running = jobsOf('running');
   const finished = jobsOf('done').sort((a, b) => a.id - b.id);
   return {
-    at: iso(nowMs), beat, sources, runs: lastRuns(nowMs), queued, running, claims: claims(), slots: json('slots', []), deferred, limit, seat: cursor('coordinator:seat'),
+    at: iso(nowMs), beat, sources, runs: lastRuns(nowMs), queued, running, claims: claims(), slots: json('slots', []), deferred, limit, seat: cursor('coordinator:seat'), dailySessions: cursor('coordinator:daily-sessions'),
     finished: finished.slice(-12).reverse(),
     findings: findings({ sources, queued, deferred, limitUntil: limit, finished: finished.filter((j) => !String(j.note ?? '').startsWith('idle')), beat }, nowMs),
   };

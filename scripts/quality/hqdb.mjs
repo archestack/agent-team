@@ -3,8 +3,9 @@
 // board digest the gate prints. Tables: jobs (queue.mjs), sources / claims / runs (board.mjs), cursors (here).
 // The jsonl files of the quality loop stay the graders' record (lib.mjs); this is the live view across routines.
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { parseEnv } from 'node:util';
 import { STATE } from './lib.mjs';
 
 export const dbFile = () => process.env.HQ_DB ?? join(STATE, '..', 'hq.db');
@@ -41,4 +42,50 @@ export function forget(prefix) {
 }
 export function firstTime(key) {
   return run('INSERT OR IGNORE INTO cursors (name, value, at) VALUES (?, ?, ?)', `seen:${key}`, '1', new Date().toISOString()).changes > 0;
+}
+
+const HOUR_MS = 3_600_000;
+const UTC_PLUS_SEVEN_MS = 7 * HOUR_MS;
+const localTime = (time) => new Date(time + UTC_PLUS_SEVEN_MS).toISOString();
+
+/** An allowance is reserved only after a model-free gate says there is work. All launchers share the same SQLite write lock. */
+export function dailySessions({ envText = '', nowMs = Date.now(), reserve = false } = {}) {
+  if (process.env.TICK_NOW) nowMs = Date.parse(process.env.TICK_NOW.replace(' ', 'T') + ':00+07:00');
+  const configured = process.env.HQ_MAX_DAILY_SESSIONS ?? parseEnv(envText).HQ_MAX_DAILY_SESSIONS ?? '10';
+  const max = Number(configured);
+  if (!/^\d+$/.test(configured) || !Number.isSafeInteger(max)) {
+    return { why: 'HQ_MAX_DAILY_SESSIONS must be a non-negative integer' };
+  }
+  const date = localTime(nowMs).slice(0, 10);
+  const start = Date.parse(date + 'T08:00:00+07:00');
+  const end = start + 12 * HOUR_MS;
+  const key = 'session-starts:' + date;
+  const read = () => JSON.parse(existsSync(dbFile()) ? cursor(key) ?? 'null' : 'null') ?? { used: 0, lastAt: 0 };
+  const check = ({ used, lastAt }) => {
+    let why = null;
+    if (max === 0) why = 'automated sessions disabled by HQ_MAX_DAILY_SESSIONS=0';
+    else if (nowMs < start || nowMs >= end) why = 'outside 08:00–20:00 UTC+7';
+    else if (used >= max) why = 'daily session limit reached';
+    else {
+      const next = lastAt + Math.ceil((end - start) / max);
+      if (nowMs < next) why = next >= end ? 'next start is tomorrow at 08:00 UTC+7' : 'next start at ' + localTime(next).slice(11, 19) + ' UTC+7';
+    }
+    return { used, max, why: why ? why + ' (' + used + '/' + max + ' used)' : null };
+  };
+
+  if (!reserve) return check(read());
+  const database = open();
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const status = check(read());
+    if (!status.why) {
+      status.used++;
+      cursor(key, JSON.stringify({ used: status.used, lastAt: nowMs }));
+    }
+    database.exec('COMMIT');
+    return status;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
 }

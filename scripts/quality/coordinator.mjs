@@ -24,7 +24,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCKS, ROOT, STATE, readJsonl } from './lib.mjs';
-import { cursor, firstTime, forget } from './hqdb.mjs';
+import { cursor, dailySessions, firstTime, forget } from './hqdb.mjs';
 import { begin, defer, dueJobs, enqueue, finish, jobs, limitUntil, noteLimit, prune } from './queue.mjs';
 import { boardDetail, boardList, refreshRunning, toPush } from './sessions.mjs';
 import { importRunRows, mirrorClaims, newlyDown, note, snapshot, tracked } from './board.mjs';
@@ -79,13 +79,14 @@ export function routinesFrom(text) {
  * Pure: which due jobs start now. `due` is ordered (priority, age). A routine at its own --max-running waits; at most `max`
  * sessions in all. Nothing here reads a token budget: only the caller's real usage limit stops starts.
  */
-export function pick(due, running, { max = MAX_SESSIONS, maxOf = () => 1 } = {}) {
+export function pick(due, running, { max = MAX_SESSIONS, maxOf = () => 1, maxStarts = Infinity } = {}) {
   const start = []; const deferred = [];
   const n = {}; for (const j of running) n[j.routine] = (n[j.routine] ?? 0) + 1;
   let total = running.length;
   for (const j of due) {
     if ((n[j.routine] ?? 0) >= maxOf(j.routine)) { deferred.push({ job: j, why: `${n[j.routine]} of its ${maxOf(j.routine)} session(s) already running` }); continue; }
     if (total >= max) { deferred.push({ job: j, why: `${max} sessions already running` }); continue; }
+    if (start.length >= maxStarts) { deferred.push({ job: j, why: 'another job has priority for the next session' }); continue; }
     start.push(j); n[j.routine] = (n[j.routine] ?? 0) + 1; total++;
   }
   return { start, deferred };
@@ -118,7 +119,7 @@ export function jobText(job) {
   if (job.routine === SHIFT && named.length) lines.push(`Your work is exactly this job's item(s): ${named.join(' + ')}. This job is the pick: skip shift.md's own picking (duties, high rows, role scan) and take nothing else. For a \`duty <id>\` your very first command, before reading or running anything else, is \`node scripts/agent-team-due.mjs take <id>\` (it records the duty at once: a budget cut later must not leave it due and re-offered, R-20261203-4). If the item cannot move, end with \`Advanced: none, <why>\` and record the why on its row (\`· wait on: …\`): it is not offered again until that row changes.`);
   if (reasons.some((r) => r.startsWith('assignment '))) lines.push('The gate printed your ASSIGNMENT (the lead\'s queue): it is your first item, before duties and the board.');
   const b = TOKEN_BUDGET[BUDGET_KEY[job.routine]];
-  if (b) lines.push(`Token budget: ${Math.round(b / 1e3)}k priced (fresh input + 0.1 x cache reads + 5 x output; about calls x context). Stay on this job's one theme; read slices, not whole files; send wide searches to a subagent; past the budget the guard lets only wrap-up through (commit, push, PR, close the item, the gate report), past 1.5 x only the report: plan to finish under it and leave the rest as a new item.`);
+  if (b) lines.push(`Token budget: ${Math.round(b / 1e3)}k priced (fresh input + 0.1 x cache reads + 5 x output; about calls x context). Stay on this job's one theme; read only the files or sections needed for this job; past the budget the guard lets only wrap-up through (commit, push, PR, close the item, the gate report), past 1.5 x only the report: plan to finish under it and leave the rest as a new item.`);
   return lines.join('\n');
 }
 
@@ -518,25 +519,29 @@ export async function dispatch({ dry = false, nowMs = Date.now() } = {}) {
   } else ended.length = 0;
   let started = []; let deferred = [];
   const limit = limitUntil(nowMs);
+  const envPath = join(ROOT, '.env');
+  const readBudget = () => dailySessions({ envText: existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', nowMs });
+  const budget = readBudget();
   const all = dueJobs(nowMs).filter((j) => routines.some((r) => r.id === j.routine));
   if (stopped) deferred = all.map((job) => ({ job, why: 'HQ is paused (STOP file or HQ_PAUSED)' }));
   else if (limit) deferred = all.map((job) => ({ job, why: `usage limit until ${new Date(limit).toISOString().slice(0, 16)}Z` }));
   else {
     const held = all.map((job) => ({ job, why: gathering(job, nowMs) })).filter((x) => x.why);
     const due = all.filter((j) => !held.some((h) => h.job.id === j.id));
-    const seat = due.length ? seatLine() : '';
+    const seat = due.length && !budget.why ? seatLine() : '';
     if (seat) cursor('coordinator:seat', `${seat} (measured, shown; only a full window stops starts)`);
-    if (seat.startsWith('REST')) deferred = due.map((job) => ({ job, why: `seat window full: ${seat.slice(5, 80)}` }));
+    if (budget.why) deferred = due.map((job) => ({ job, why: budget.why }));
+    else if (seat.startsWith('REST')) deferred = due.map((job) => ({ job, why: `seat window full: ${seat.slice(5, 80)}` }));
     else {
       const byId = Object.fromEntries(routines.map((r) => [r.id, r]));
-      ({ start: started, deferred } = pick(due, jobs('running'), { maxOf: (id) => byId[id]?.max ?? 1 }));
+      ({ start: started, deferred } = pick(due, jobs('running'), { maxOf: (id) => byId[id]?.max ?? 1, maxStarts: 1 }));
       await Promise.all(started.map(async (j) => {
         if (dry) { console.log(`would start job #${j.id} ${j.routine} (priority ${j.priority}): ${j.reason}`); return; }
         // HQ_JOB_REASON reaches the shift's gate (precheck): a job owed for a slot alone starts no session when nothing is actionable
         const out = await tickCall(byId[j.routine], ['--job', String(j.id), '--reason', jobText(j)], START_TIMEOUT_MS, { HQ_JOB_REASON: j.reason });
         const st = lineOf(out, 'STARTED');
         if (st) { begin(j.id, JSON.parse(st.slice(8)).sessionId); log(`start job #${j.id} ${j.routine} (priority ${j.priority}): ${j.reason}`); return; }
-        const full = lineOf(out, 'FULL') ?? lineOf(out, 'PAUSED');
+        const full = lineOf(out, 'FULL') ?? lineOf(out, 'PAUSED') ?? lineOf(out, 'SESSION_WAIT');
         if (full) { deferred.push({ job: j, why: full }); return; }
         const gated = lineOf(out, 'GATED');
         // Two gate answers keep the job owed (a slot was simply lost here before): every shift slot is taken (also by a session the owner started),
@@ -554,8 +559,10 @@ export async function dispatch({ dry = false, nowMs = Date.now() } = {}) {
   }
   // owed but not yet due (a retry after the limit's reset): shown with its reason too
   for (const job of jobs('queued')) if (job.not_before && Date.parse(job.not_before) > nowMs) deferred.push({ job, why: job.note ?? `not before ${job.not_before.slice(0, 16)}Z` });
-  if (dry) { console.log(JSON.stringify({ limit, plans, deferred: deferred.map((d) => [d.job.id, d.job.routine, d.why]) })); return { started, deferred }; }
+  if (dry) { console.log(JSON.stringify({ limit, dailySessions: budget, plans, deferred: deferred.map((d) => [d.job.id, d.job.routine, d.why]) })); return { started, deferred }; }
   await step('board', async () => {
+    const latestBudget = readBudget();
+    cursor('coordinator:daily-sessions', latestBudget.why ?? (latestBudget.used + '/' + latestBudget.max + ' used · start window open (UTC+7)'));
     cursor('coordinator:deferred', JSON.stringify(Object.fromEntries(deferred.map((d) => [d.job.id, d.why]))));
     mirrorClaims();
     cursor('coordinator:beat', Date.now());

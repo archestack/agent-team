@@ -70,6 +70,7 @@ if (cmd !== 'status') { console.error('usage: hq status|digest|flow [--json]|cla
 const out = [];
 out.push(`Coordinator: ${s.beat === null ? 'never ticked on this machine (bash scripts/quality/install-coordinator.sh)' : `last tick ${ago(s.beat)}`}${s.limit ? ` · USAGE LIMIT until ${local(s.limit)}: nothing starts` : ''}`);
 if (s.seat) out.push(`Seat: ${s.seat}`);
+if (s.dailySessions) out.push(`Daily sessions: ${s.dailySessions}`);
 // the lead's view (lead.mjs): what the runs achieved, what stays stuck across runs (the coordinator's last read), the lead's queue
 let stuck = []; try { stuck = JSON.parse(cursor('lead:signals') ?? '[]'); } catch { /* not computed yet */ }
 const asg = assignments().filter((x) => ['open', 'taken'].includes(x.status));
