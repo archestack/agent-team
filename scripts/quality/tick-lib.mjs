@@ -125,3 +125,25 @@ export function watchdogAlerts({ now, lastReview = null, driftLines = [], probeF
   if (probeFailing.length) out.push(`PROBE-FAIL two probes in a row failed: ${probeFailing.slice(0, 3).join('; ')}`);
   return out;
 }
+
+// ---- Fewer sessions (the owner 2026-12-09: the weekly cap ran out on day 4; AS HQ's routines were 9% of it, 158 sessions a week) ----
+/** Pure: work that starts at once, past the daily pacing and window: a severe redo, a failing probe, the owner's own line or answer (`@owner`). */
+export const isUrgent = (reason = '') => String(reason ?? '').split(' + ').map((r) => r.trim()).some((r) => /^(redo-severe|probe-fail) /.test(r) || /@owner$/.test(r));
+export const UNCHANGED_HOLD_H = 12;
+/**
+ * Pure: what a GO would work on, as a short hash: the routine, the job's reasons (clock slots left out, sorted), the gate's verdict line
+ * without the counters that move on their own (slot counts and ages, the seat's usage), and the remote branch heads (`refs`). Two equal
+ * prints mean nobody pushed, merged or queued anything new since that start.
+ */
+export function workPrint({ routine, reason = '', gateLine = '', refs = '' }) {
+  const reasons = String(reason ?? '').split(' + ').map((r) => r.trim()).filter((r) => r && !r.startsWith('slot ')).sort().join(' + ');
+  const line = String(gateLine).replace(/\s*seat:.*$/, '').replace(/\(\d+ of \d+ slots taken\)/, '').replace(/ages [\d,]+ min/, '').replace(/\s+/g, ' ').trim();
+  return createHash('sha256').update([routine, reasons, line, refs].join('\n')).digest('hex').slice(0, 16);
+}
+/** Pure: the IDLE line when this GO repeats the last start's print within `holdH`, else null. Urgent work never waits here. */
+export function unchangedSince({ print, last = null, nowMs, urgent = false, holdH = UNCHANGED_HOLD_H }) {
+  if (urgent || !print || !last?.print || last.print !== print) return null;
+  const age = nowMs - Date.parse(last.at);
+  if (!(age >= 0 && age < holdH * 36e5)) return null;
+  return `IDLE unchanged since the last start ${Math.round(age / 60e3)} min ago (same work, no new push or merge; again after ${holdH} h): no session`;
+}

@@ -35,13 +35,16 @@ PLIST
   echo "installed $label (every 180 s). Log: $STATE/$routine.log"
 }
 
-# Same cadence and cap as the app tasks: shift every 30 min at :07/:37, 24/7, up to 3 at once (the gate's MAX_SLOTS), killed after 170 min
-# (a slot is stale at 180); supervisor every 4 h at :50, one at a time, killed after 60 min. Sonnet for both (README "Model rule").
-install_tick archestack-autopilot-20m --minutes 7,37 --max-running 3 --timeout 170 --model sonnet
-install_tick archestack-supervisor --at 03:50,07:50,11:50,15:50,19:50,23:50 --max-running 1 --timeout 60 --model sonnet
+# the owner 2026-12-09 (fewer sessions; the weekly cap ran out on day 4): slots only inside the daily budget window (08:00-20:00 UTC+7,
+# hqdb dailySessions), since a slot outside it only waited for 08:00. Events (a redo, a failing probe, the owner's line, an assignment) still
+# queue a job at once, and urgent ones start past the window. Shift: hourly at :07 from 08 to 19, up to 3 at once (the gate's MAX_SLOTS),
+# killed after 170 min. Supervisor: twice a day; its precheck batches the runs (6, or the oldest 12 h). Sonnet for both (README "Model rule").
+# A GO that repeats the last start unchanged starts nothing for 12 h (tick-lib unchangedSince).
+install_tick archestack-autopilot-20m --minutes 7 --hours 8-20 --max-running 3 --timeout 170 --model sonnet
+install_tick archestack-supervisor --at 07:50,19:50 --max-running 1 --timeout 60 --model sonnet
 # Scout: weekly, no model unless there is measured pain to search for (tick.mjs scoutGate); read-only, reports into the state folder scout/.
-install_tick archestack-scout --at 04:20 --max-running 1 --timeout 30 --model sonnet
-# Studio (the owner 2026-11-23): every 2 h, GO only when QA'd main waits for prod, a feature is open or prod was not checked for 24 h
-# (agent-team-gate.sh studio-gate). It ships code to prod, so Opus (README "Model rule").
-install_tick archestack-studio --at 00:45,02:45,04:45,06:45,08:45,10:45,12:45,14:45,16:45,18:45,20:45,22:45 --max-running 1 --timeout 170 --model opus
+install_tick archestack-scout --at 08:20 --max-running 1 --timeout 30 --model sonnet
+# Studio (the owner 2026-11-23): three checks a day, GO only when QA'd main waits for prod, a feature is open or prod was not checked for 24 h
+# (agent-team-gate.sh studio-gate); the lead's Studio assignments queue it at once. It ships code to prod, so Opus (README "Model rule").
+install_tick archestack-studio --at 08:45,12:45,16:45 --max-running 1 --timeout 170 --model opus
 echo "Disable the app's scheduled tasks archestack-autopilot-20m and archestack-supervisor so the two never run a routine at once."

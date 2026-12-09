@@ -233,15 +233,25 @@ if (cmd === 'precheck') {
     process.exit(0);
   }
   const runs = readJsonl('runs.jsonl');
-  const last = runs.filter((r) => r.routine === routine).at(-1)?.at ?? '1970';
+  // a run that only recorded a skipped gate (tick.mjs on IDLE, result no-change) graded nothing: the runs since the last real one still wait
+  const last = runs.filter((r) => r.routine === routine && r.result !== 'no-change').at(-1)?.at ?? '1970';
   const mine = redoItems().filter((i) => i.to === routine && i.status === 'open');
   let decision;
   let why;
   if (routine === 'supervisor') {
-    const toGrade = runs.filter((r) => r.routine !== 'supervisor' && r.at > last).length;
-    const regrade = redoItems().filter((i) => i.status === 'done').length;
-    decision = toGrade || regrade || mine.length ? 'JOBS' : 'IDLE';
-    why = decision === 'JOBS' ? `grade:${toGrade} runs,regrade:${regrade} redo,own redo:${mine.length}` : 'no new runs and no redo waiting for a re-grade since the last supervisor run';
+    // Batched (the owner 2026-12-09: fewer sessions). Before, every done redo item ever counted, so 19 items nobody closed made every 4 h slot
+    // JOBS (24 sessions a week). Now: its own redo, a redo marked done since the last run, SUP_BATCH runs to grade, the oldest one waiting
+    // SUP_HOLD_H, older done items once SUP_HOLD_H passed, or no supervisor run yet. Otherwise the runs gather for one session.
+    const SUP_BATCH = 6; const SUP_HOLD_H = 12; const hAgo = (t) => (Date.now() - Date.parse(t)) / 36e5;
+    const fresh = runs.filter((r) => r.routine !== 'supervisor' && r.at > last);
+    const toGrade = fresh.length;
+    const done = redoItems().filter((i) => i.status === 'done');
+    const regrade = done.filter((i) => String(i.done_at ?? '') > last).length;
+    const due = last === '1970' || mine.length || regrade || toGrade >= SUP_BATCH || (toGrade && hAgo(fresh[0].at) >= SUP_HOLD_H) || ((toGrade || done.length) && hAgo(last) >= SUP_HOLD_H);
+    decision = (toGrade || done.length || mine.length) && due ? 'JOBS' : 'IDLE';
+    why = decision === 'JOBS' ? `grade:${toGrade} runs,regrade:${regrade || done.length} redo,own redo:${mine.length}`
+      : toGrade || done.length ? `gathering a batch: ${toGrade} run(s) to grade, ${done.length} older redo to re-grade (JOBS at ${SUP_BATCH} runs, a new done redo, or ${SUP_HOLD_H} h)`
+      : 'no new runs and no redo waiting for a re-grade since the last supervisor run';
   } else fail(`no precheck for ${routine} (shifts use agent-team-gate.sh precheck)`);
   const id = newRunId(routine);
   appendJsonl('prechecks.jsonl', { routine, decision, why, run_id: id, last_run: last });

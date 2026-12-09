@@ -21,7 +21,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ROOT } from './lib.mjs';
 import { dailySessions } from './hqdb.mjs';
-import { buildPrompt, claudeAuth, ROUTINE_ENV, dueSlot, expectationsFor, mcpArgs, mergeState, parseGate, scoutGate, slotsOf, watchdogAlerts } from './tick-lib.mjs';
+import { buildPrompt, claudeAuth, ROUTINE_ENV, dueSlot, expectationsFor, isUrgent, mcpArgs, mergeState, parseGate, scoutGate, slotsOf, unchangedSince, watchdogAlerts, workPrint } from './tick-lib.mjs';
 
 const args = process.argv.slice(2);
 const routine = args[0];
@@ -161,8 +161,11 @@ if (paused) {
   process.exit(0);
 }
 
+// Urgent work (a severe redo, a failing probe, the owner's line: tick-lib isUrgent) starts past the daily pacing and window (hqdb dailySessions).
+const reasonRaw = process.env.HQ_JOB_REASON ?? jobReason;
+const urgent = isUrgent(reasonRaw);
 function budgetNow(reserve = false) {
-  const budget = dailySessions({ envText: reserve ? readEnv() : envText, reserve });
+  const budget = dailySessions({ envText: reserve ? readEnv() : envText, reserve, urgent });
   if (!budget.why) return;
   if (jobId || dry) console.log('SESSION_WAIT ' + budget.why);
   log('session waits: ' + budget.why);
@@ -188,6 +191,30 @@ const g = routine === 'archestack-scout' ? { stdout: scoutVerdict() } : spawnSyn
 const gateOut = (g.stdout || '') + (g.stderr && !g.stdout ? g.stderr : '');
 const gate = parseGate(gateOut);
 
+// The no-change gate (the owner 2026-12-09): a GO that names the same work as the last start, with no branch pushed or merged since, starts no
+// session for UNCHANGED_HOLD_H (tick-lib workPrint/unchangedSince). The heads come from one ls-remote per repo; unreadable = no check.
+function remoteHeads() {
+  if (process.env.TICK_REFS !== undefined) return process.env.TICK_REFS;
+  if (process.env.TICK_GATE) return null; // a test gate has no remote: the check is off unless the test passes TICK_REFS
+  const read = (d) => {
+    const r = spawnSync('bash', ['-c', `cd ${JSON.stringify(d)} && git-archestack ls-remote origin 'refs/heads/*' </dev/null`], { encoding: 'utf8', timeout: 60000 });
+    return r.status === 0 && r.stdout.trim() ? r.stdout.split('\n').filter((l) => l && !/\trefs\/heads\/bot\//.test(l)).sort().join('\n') : null;
+  };
+  const hq = read(ROOT);
+  const studio = routine === 'archestack-studio' ? read(process.env.STUDIO_REPO || join(homedir(), 'dev/archestack-studio')) : '';
+  return hq === null || studio === null ? null : `${hq}\n${studio}`;
+}
+let print = null;
+const clockMs = process.env.TICK_NOW ? Date.parse(process.env.TICK_NOW.replace(' ', 'T')) : Date.now(); // TICK_NOW: local time, tests
+if (gate.verdict === 'GO' || gate.verdict === 'JOBS') {
+  const refs = remoteHeads();
+  if (refs !== null) {
+    print = workPrint({ routine, reason: reasonRaw, gateLine: gate.line, refs });
+    const idle = unchangedSince({ print, last: state.lastGo ?? null, nowMs: clockMs, urgent });
+    if (idle) Object.assign(gate, { verdict: 'IDLE', line: idle, wt: null });
+  }
+}
+
 if (gate.verdict === 'GO' || gate.verdict === 'JOBS') {
   const file = join(ROOT, 'agent-team/routines', `${routine}.md`);
   const expFile = join(ROOT, 'EXPECTATIONS.md');
@@ -205,6 +232,7 @@ if (gate.verdict === 'GO' || gate.verdict === 'JOBS') {
     { cwd: process.env.HQ_WORKDIR || ROOT, detached: true, stdio: ['ignore', out, out], env: { ...process.env, ...ROUTINE_ENV, ARCHESTACK_ROUTINE: routine, ARCHESTACK_AGENT: '1', ...(jobId ? { ARCHESTACK_JOB: String(jobId) } : {}), ...claudeAuth(envText) } });
   child.unref();
   state.runs.push({ sessionId, pid: child.pid, startedAt: new Date().toISOString(), status: 'running', slot, log: runLog, ...(jobId ? { job: Number(jobId) } : {}) });
+  if (print) state.lastGo = { print, at: new Date(clockMs).toISOString() };
   save();
   if (jobId) console.log(`STARTED ${JSON.stringify({ sessionId, pid: child.pid, log: runLog })}`);
   log(`started pid ${child.pid} session ${sessionId} (${model}, slot ${slot}, gate ${gate.line})`);

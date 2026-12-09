@@ -278,7 +278,8 @@ case "$1" in
     # reason + why: lead.mjs gateLeaks pairs a slot-only GO with the run it started; GO on a reason that then moved nothing is the gate's miss
     clean() { printf '%s' "$1" | tr -d '"\\' | tr '\n\t' '  ' | cut -c1-160; }
     printf '{"at":"%s","routine":"shift","decision":"GO","slot_ages":"%s","reason":"%s","why":"%s"}\n' "$(date -u +%FT%TZ)" "$ages" "$(clean "$HQ_JOB_REASON")" "$(clean "${act#GO }")" >>"$QSTATE/prechecks.jsonl"
-    echo "GO ($n of $MAX_SLOTS slots taken)"
+    # the work the check bound rides on the verdict line: tick.mjs fingerprints it to skip a start that repeats the last one unchanged
+    echo "GO ($n of $MAX_SLOTS slots taken)${act:+ · ${act#GO }}"
     [ -n "$GATE_TEST" ] || git-archestack show origin/main:agent-team/shift.md </dev/null
     ;;
   acquire)
@@ -302,7 +303,8 @@ case "$1" in
     node "$swt/scripts/quality/protected.mjs" refresh-hooks --root "$swt" 2>&1 | tail -3
     pre=$(node "$swt/scripts/quality/quality.mjs" precheck supervisor)
     echo "$pre"
-    case "$pre" in *JOBS*) ;; *) exit 0 ;; esac
+    # a batch still gathering (quality.mjs precheck) starts no session; the 12 h system review is model-free, so it runs here either way
+    case "$pre" in *JOBS*) ;; *) perl -e 'alarm 120; exec @ARGV' node "$swt/scripts/quality/review.mjs" --apply --if-due >/dev/null 2>&1; exit 0 ;; esac
     node "$swt/scripts/quality/hq.mjs" digest 2>/dev/null | sed 's/^/board: /' || true
     echo "== selftest (any FAIL is a script finding, step 2b)"; node "$swt/scripts/quality/selftest.mjs" 2>&1 | grep -v '^ok ' | tail -15
     echo "== autograde (machine checks of every run, misses already sent to the redo queue)"

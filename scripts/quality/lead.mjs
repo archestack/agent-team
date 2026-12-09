@@ -226,11 +226,13 @@ export const TOKEN_BUDGET = { shift: 300e3, lead: 200e3, supervisor: 120e3, stud
 export const COST_OVER = 1.15; // a session counts over only past the guard's report-only line (guard.mjs HARD 1.1 x) plus one report's tail
 export const COST_H = 6; export const COST_MIN = 2; // a COST signal: at least COST_MIN sessions of one routine over budget in COST_H
 const budgetKey = (r) => ({ 'autopilot-20m': 'shift' })[String(r ?? '').replace(/^archestack-/, '')] ?? String(r ?? '').replace(/^archestack-/, '');
-/** Pure: sessions (a run_id's #n reports summed) over their routine's TOKEN_BUDGET since `nowMs - hours`, biggest first. the owner's own sessions are his. */
+/** An interactive session is the owner's direct ask run by hand (who "dev interactive", e.g. shift@2026-12-04T0942 llm-openai, 809k, #1705): his, not a shift's cost. */
+const isInteractive = (who) => /\binteractive\b/i.test(who ?? '');
+/** Pure: sessions (a run_id's #n reports summed) over their routine's TOKEN_BUDGET since `nowMs - hours`, biggest first. the owner's own and interactive sessions are his. */
 export function costOver(runs = [], nowMs = Date.now(), hours = COST_H) {
   const by = new Map();
   for (const r of runs) {
-    if (isOwnerSession(r.who) || r.routine === 'owner' || !(Date.parse(r.at) >= nowMs - hours * H)) continue;
+    if (isOwnerSession(r.who) || isInteractive(r.who) || r.routine === 'owner' || !(Date.parse(r.at) >= nowMs - hours * H)) continue;
     const id = String(r.run_id ?? r.at).split('#')[0];
     const s = by.get(id) ?? { id, routine: budgetKey(r.routine), item: String(r.item ?? '').slice(0, 50), calls: 0, tokens: 0, cached: 0 };
     s.calls += r.calls ?? 0; s.tokens += weighted(r.tokens); s.cached += r.tokens?.cached ?? 0; by.set(id, s);

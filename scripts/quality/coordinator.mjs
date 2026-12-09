@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCKS, ROOT, STATE, readJsonl } from './lib.mjs';
 import { cursor, dailySessions, firstTime, forget } from './hqdb.mjs';
+import { isUrgent } from './tick-lib.mjs';
 import { begin, defer, dueJobs, enqueue, finish, jobs, limitUntil, noteLimit, prune } from './queue.mjs';
 import { boardDetail, boardList, refreshRunning, toPush } from './sessions.mjs';
 import { importRunRows, mirrorClaims, newlyDown, note, snapshot, tracked } from './board.mjs';
@@ -94,9 +95,9 @@ export function pick(due, running, { max = MAX_SESSIONS, maxOf = () => 1, maxSta
 
 // Batching (the owner 2026-11-27: no session for one small task; EXPECTATIONS E13: 5 real items a session). A shift already takes 5
 // items of its own and every reason owed to a routine merges into one job. QA is the kind that arrives one by one: the handed
-// runs gather until QA_BATCH sessions wait or the oldest has waited QA_HOLD_MIN (the supervisor's own 4 h cadence, so its share
-// of tokens stays where E5 puts it); a slot or a redo of its own owed to the reviewer starts it at once with the batch.
-export const QA_BATCH = 6; export const QA_HOLD_MIN = 240;
+// runs gather until QA_BATCH sessions wait or the oldest has waited QA_HOLD_MIN (12 h since the owner 2026-12-09: fewer sessions; the
+// supervisor's precheck batches the same way); a slot or a redo of its own owed to the reviewer starts it at once with the batch.
+export const QA_BATCH = 6; export const QA_HOLD_MIN = 720;
 const BATCHES = [['qa ', QA_HOLD_MIN, QA_BATCH, 'finished runs gather for one grading session']];
 /** Pure: is this job still gathering its batch at `nowMs`? Only a job whose every reason is of one batched kind gathers. */
 export function gathering(job, nowMs = Date.now()) {
@@ -527,14 +528,20 @@ export async function dispatch({ dry = false, nowMs = Date.now() } = {}) {
   else if (limit) deferred = all.map((job) => ({ job, why: `usage limit until ${new Date(limit).toISOString().slice(0, 16)}Z` }));
   else {
     const held = all.map((job) => ({ job, why: gathering(job, nowMs) })).filter((x) => x.why);
-    const due = all.filter((j) => !held.some((h) => h.job.id === j.id));
-    const seat = due.length && !budget.why ? seatLine() : '';
+    let due = all.filter((j) => !held.some((h) => h.job.id === j.id));
+    // the daily budget holds paced work; urgent work (tick-lib isUrgent) goes on with its own allowance (hqdb dailySessions urgent)
+    if (budget.why && due.some((j) => isUrgent(j.reason)) && !dailySessions({ envText: existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', nowMs, urgent: true }).why) {
+      deferred = due.filter((j) => !isUrgent(j.reason)).map((job) => ({ job, why: budget.why }));
+      due = due.filter((j) => isUrgent(j.reason));
+    } else if (budget.why) { deferred = due.map((job) => ({ job, why: budget.why })); due = []; }
+    const seat = due.length ? seatLine() : '';
     if (seat) cursor('coordinator:seat', `${seat} (measured, shown; only a full window stops starts)`);
-    if (budget.why) deferred = due.map((job) => ({ job, why: budget.why }));
-    else if (seat.startsWith('REST')) deferred = due.map((job) => ({ job, why: `seat window full: ${seat.slice(5, 80)}` }));
+    if (!due.length) { /* nothing may start: every job is gathering or waits on the budget */ }
+    else if (seat.startsWith('REST')) deferred.push(...due.map((job) => ({ job, why: `seat window full: ${seat.slice(5, 80)}` })));
     else {
       const byId = Object.fromEntries(routines.map((r) => [r.id, r]));
-      ({ start: started, deferred } = pick(due, jobs('running'), { maxOf: (id) => byId[id]?.max ?? 1, maxStarts: 1 }));
+      let picked; ({ start: started, deferred: picked } = pick(due, jobs('running'), { maxOf: (id) => byId[id]?.max ?? 1, maxStarts: 1 }));
+      deferred.push(...picked);
       await Promise.all(started.map(async (j) => {
         if (dry) { console.log(`would start job #${j.id} ${j.routine} (priority ${j.priority}): ${j.reason}`); return; }
         // HQ_JOB_REASON reaches the shift's gate (precheck): a job owed for a slot alone starts no session when nothing is actionable

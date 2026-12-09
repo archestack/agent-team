@@ -1937,6 +1937,14 @@ cover('lead.mjs');
     JSON.stringify(over.map((x) => x.id)) === '["shift@a","shift@b","lead@x"]' && over[0].tokens === 2 * 1000 + 410000 + 10000 && sig.length === 1 && sig[0].key === 'cost:shift' && /Levers/.test(sig[0].evidence), JSON.stringify({ over, sig }));
   ok('lead steady: a COST signal keeps the team unsteady, so the periodic review keeps running while sessions are over budget', /'COST'\]\.includes\(x\.kind\)/.test(readFileSync(join(Q, 'lead.mjs'), 'utf8')) && L.steady([], sig, now).ok === false);
 }
+// lead costOver: an interactive session is the owner's direct ask run by hand (#1715)
+{
+  const L = await import(join(Q, 'lead.mjs'));
+  const kenRow = { run_id: 'shift@2026-12-04T0942', at: '2026-12-04T02:42:09.744Z', routine: 'shift', who: 'dev interactive', item: 'llm-openai', calls: 49, tokens: { in: 144519, cached: 5172949, out: 29360 } };
+  const nowI = Date.parse('2026-12-04T07:00:00Z');
+  ok('lead costOver: an interactive session (who "dev interactive", the real 809k row of 12-04) is the owner\'s, not a shift cost; the same row as a tick shift still counts',
+    L.costOver([kenRow], nowI).length === 0 && L.costOver([{ ...kenRow, who: 'shift' }], nowI).length === 1 && L.signals({ runs: [kenRow, { ...kenRow, run_id: 'shift@b' }] }, nowI).every((x) => x.kind !== 'COST'), '');
+}
 // ---- work-bound shifts (the owner 2026-11-29: no "fewer" empty runs; a shift starts only for named work) ----
 {
   const L = await import(join(Q, 'lead.mjs')); const Cm = await import(join(Q, 'coordinator.mjs'));
@@ -2445,6 +2453,53 @@ ok('coverage: every quality script has selftest cases', missing.length === 0, mi
   ok('daily sessions: two routine launchers racing for the same start reserve it at most once',
     race.filter((output) => /^STARTED /m.test(output)).length === 1
     && race.filter((output) => /SESSION_WAIT next start at 09:12/.test(output)).length === 1, JSON.stringify(race));
+}
+
+
+// ---- fewer sessions (the owner 2026-12-09): the no-change gate, the urgent lane, the supervisor's batch ----
+{
+  const tl = await import(join(Q, 'tick-lib.mjs'));
+  const p = (reason, gateLine = 'GO (1 of 3 slots taken) · bound: duty drain', refs = 'r1') => tl.workPrint({ routine: 'archestack-autopilot-20m', reason, gateLine, refs });
+  ok('fewer sessions: the work print ignores clock slots, reason order, slot counts and the seat, and moves with the reasons, the bound work and the remote heads',
+    p('slot 10:07 + redo R-1 + duty drain @hq') === p('duty drain @hq + redo R-1') && p('x', 'GO (2 of 3 slots taken) · bound: y') === p('x', 'GO (0 of 3 slots taken) · bound: y')
+    && tl.workPrint({ routine: 's', gateLine: 'GO studio behind=1 open=0 seat: GO 41%' }) === tl.workPrint({ routine: 's', gateLine: 'GO studio behind=1 open=0 seat: GO 77%' })
+    && p('redo R-1') !== p('redo R-2') && p('x', 'GO · bound: a') !== p('x', 'GO · bound: b') && p('x', undefined, 'r1') !== p('x', undefined, 'r2'));
+  const now = Date.parse('2026-12-09T10:00:00Z'); const last = { print: 'abc', at: '2026-12-09T05:00:00Z' };
+  ok('fewer sessions: the same print within 12 h is IDLE, a new print, an urgent job or an older start is not',
+    /^IDLE unchanged since the last start 300 min ago/.test(tl.unchangedSince({ print: 'abc', last, nowMs: now }) ?? '')
+    && tl.unchangedSince({ print: 'abd', last, nowMs: now }) === null && tl.unchangedSince({ print: 'abc', last, nowMs: now, urgent: true }) === null
+    && tl.unchangedSince({ print: 'abc', last, nowMs: now + 8 * 36e5 }) === null && tl.unchangedSince({ print: 'abc', last: null, nowMs: now }) === null);
+  ok('fewer sessions: urgent = a severe redo, a failing probe or the owner\'s own line; a plain redo, a slot or an assignment is paced',
+    tl.isUrgent('redo-severe R-1 @site') && tl.isUrgent('slot 10:07 + probe-fail umami @site') && tl.isUrgent('inbox: a new line from the owner @owner')
+    && !tl.isUrgent('redo R-1 @hq') && !tl.isUrgent('slot 10:07') && !tl.isUrgent('assignment A-1 @studio') && !tl.isUrgent(''));
+
+  const F = join(realpathSync(T), 'fewer'); const fb = join(F, 'bin'); const fq = join(F, 'quality'); const ft = join(F, 'tick');
+  for (const d of [fb, fq, ft]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(fb, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(fq, 'health-probe.jsonl'), JSON.stringify({ at: new Date().toISOString(), ok: true, failing: [] }) + '\n');
+  writeFileSync(join(ft, 'archestack-autopilot-20m.json'), JSON.stringify({ watchdogAt: new Date().toISOString() }));
+  const fx = { ...env, HQ_DB: join(F, 'hq.db'), TICK_STATE: ft, AGENT_TEAM_QUALITY: fq, PATH: fb + ':' + process.env.PATH, HQ_WORKDIR: ROOT, HQ_MAX_DAILY_SESSIONS: '10' };
+  const go = (clock, reason, refs, id) => { const r = spawnSync(process.execPath, [join(Q, 'tick.mjs'), 'archestack-autopilot-20m', '--max-running', '9', '--job', String(id), '--reason', reason],
+    { encoding: 'utf8', timeout: 10_000, env: { ...fx, TICK_NOW: clock, TICK_REFS: refs, HQ_JOB_REASON: reason, TICK_GATE: "printf '%s\\n' 'GO (0 of 3 slots taken) · bound: duty drain'" } }); return r.stdout + (r.status ? r.stderr : ''); };
+  const a1 = go('2026-12-11 08:00', 'duty drain @hq', 'h1', 1);
+  const a2 = go('2026-12-11 09:30', 'duty drain @hq', 'h1', 2);
+  const a3 = go('2026-12-11 09:31', 'duty drain @hq', 'h2', 3);
+  const a4 = go('2026-12-11 09:40', 'redo-severe R-9 @site', 'h2', 4);
+  const a5 = go('2026-12-11 22:00', 'probe-fail umami @site', 'h2', 5);
+  const a6 = go('2026-12-11 22:01', 'redo R-3 @hq', 'h3', 6);
+  ok('fewer sessions: a GO that repeats the last start with no new push is answered IDLE with no model; a new head starts it; urgent work starts past the pacing and the window, plain work does not',
+    /^STARTED /m.test(a1) && /^GATED IDLE unchanged since the last start/m.test(a2) && /^STARTED /m.test(a3) && /^STARTED /m.test(a4) && /^STARTED /m.test(a5) && /^SESSION_WAIT outside/m.test(a6),
+    JSON.stringify([a1, a2, a3, a4, a5, a6]));
+
+  const sq = join(F, 'sup'); mkdirSync(sq, { recursive: true });
+  const sup = () => node('quality.mjs', ['precheck', 'supervisor'], undefined, { AGENT_TEAM_QUALITY: sq }).stdout;
+  const R = (routine, h, result = 'done') => ({ at: new Date(Date.now() - h * 36e5).toISOString(), run_id: `${routine}@${h}`, routine, who: routine, did: 'x', result });
+  const putS = (recs) => writeFileSync(join(sq, 'runs.jsonl'), recs.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  putS([R('supervisor', 3), R('shift', 2), R('shift', 1), R('supervisor', 0.5, 'no-change')]); const g1 = sup();
+  putS([R('supervisor', 3), ...[2.5, 2, 1.5, 1, 0.8, 0.6].map((h) => R('shift', h))]); const g2 = sup();
+  putS([R('supervisor', 14), R('shift', 13)]); const g3 = sup();
+  ok('fewer sessions: the supervisor gathers runs (a skipped run does not reset the batch) and opens at 6 runs or after 12 h',
+    /^IDLE gathering a batch: 2 run/m.test(g1) && /^JOBS grade:6 runs/m.test(g2) && /^JOBS grade:1 runs/m.test(g3), JSON.stringify([g1, g2, g3]));
 }
 
 rmSync(T, { recursive: true, force: true });

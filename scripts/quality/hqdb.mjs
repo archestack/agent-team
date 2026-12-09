@@ -49,7 +49,10 @@ const UTC_PLUS_SEVEN_MS = 7 * HOUR_MS;
 const localTime = (time) => new Date(time + UTC_PLUS_SEVEN_MS).toISOString();
 
 /** An allowance is reserved only after a model-free gate says there is work. All launchers share the same SQLite write lock. */
-export function dailySessions({ envText = '', nowMs = Date.now(), reserve = false } = {}) {
+// Urgent work (tick-lib isUrgent: a severe redo, a failing probe, the owner's own line; the owner 2026-12-09) starts at once: no window, no pacing,
+// up to URGENT_EXTRA starts past the cap. It counts in `used` but leaves `lastAt`, so the paced starts keep their spacing.
+export const URGENT_EXTRA = 3;
+export function dailySessions({ envText = '', nowMs = Date.now(), reserve = false, urgent = false } = {}) {
   if (process.env.TICK_NOW) nowMs = Date.parse(process.env.TICK_NOW.replace(' ', 'T') + ':00+07:00');
   const configured = process.env.HQ_MAX_DAILY_SESSIONS ?? parseEnv(envText).HQ_MAX_DAILY_SESSIONS ?? '10';
   const max = Number(configured);
@@ -64,6 +67,7 @@ export function dailySessions({ envText = '', nowMs = Date.now(), reserve = fals
   const check = ({ used, lastAt }) => {
     let why = null;
     if (max === 0) why = 'automated sessions disabled by HQ_MAX_DAILY_SESSIONS=0';
+    else if (urgent) { if (used >= max + URGENT_EXTRA) why = 'daily session limit reached, urgent starts included'; }
     else if (nowMs < start || nowMs >= end) why = 'outside 08:00–20:00 UTC+7';
     else if (used >= max) why = 'daily session limit reached';
     else {
@@ -80,7 +84,7 @@ export function dailySessions({ envText = '', nowMs = Date.now(), reserve = fals
     const status = check(read());
     if (!status.why) {
       status.used++;
-      cursor(key, JSON.stringify({ used: status.used, lastAt: nowMs }));
+      cursor(key, JSON.stringify({ used: status.used, lastAt: urgent ? read().lastAt : nowMs }));
     }
     database.exec('COMMIT');
     return status;
