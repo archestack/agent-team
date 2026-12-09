@@ -2502,6 +2502,17 @@ ok('coverage: every quality script has selftest cases', missing.length === 0, mi
     /^IDLE gathering a batch: 2 run/m.test(g1) && /^JOBS grade:6 runs/m.test(g2) && /^JOBS grade:1 runs/m.test(g3), JSON.stringify([g1, g2, g3]));
 }
 
+// ---- a shift slot's run is a shift even when its WHO starts with "lead" (2026-12-09: shift-s1@2026-12-09T1507, WHO "lead s1", got a false LEAD signal) ----
+{
+  const Ld = await import(join(Q, 'lead.mjs'));
+  const r = { at: '2026-12-09T08:12:39Z', run_id: 'shift-s1@2026-12-09T1507', routine: 'lead', who: 'lead s1', item: 'A-20261209-2', did: 'did: rebased #1674 · Advanced: E13', links: [] };
+  const realLead = { ...r, run_id: 'lead@2026-12-09T1500', who: 'lead' };
+  ok('lead signals: a run in a shift slot (run id shift-…) is not judged as a lead run, whatever its WHO; a real lead run with no Expect line still is',
+    !Ld.isLead(r) && Ld.vagueLeads([r], '2026-12-01').length === 0 && Ld.vagueLeads([realLead], '2026-12-01').length === 1, JSON.stringify(Ld.vagueLeads([r, realLead], '2026-12-01')));
+  const gate = readFileSync(join(Q, '..', 'agent-team-gate.sh'), 'utf8');
+  ok('agent-team-gate report: a slot run id shift-… sets routine=shift after the WHO case', /case "\$run_id" in shift-\*\) routine=shift ;; esac/.test(gate));
+}
+
 rmSync(T, { recursive: true, force: true });
 console.log(fails ? `selftest: ${fails} FAILED` : 'selftest: all passed');
 process.exit(fails ? 1 : 0);

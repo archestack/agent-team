@@ -55,7 +55,8 @@ export function outcome(run) {
   return { outcome: noop ? 'noop' : 'moved', blockers: [...b] };
 }
 const isShift = (r) => r.routine === 'shift' && !/^(lead|studio|scout)\b/i.test(r.who ?? '');
-const isLead = (r) => r.routine === 'lead' || /^lead\b/i.test(r.who ?? '');
+// a shift slot's run (run id shift-…) is a shift even when its WHO starts with lead (2026-12-09: shift-s1 reported as "lead s1" and was flagged for no Expect line)
+export const isLead = (r) => !/^shift-/.test(String(r.run_id ?? '')) && (r.routine === 'lead' || /^lead\b/i.test(r.who ?? ''));
 
 // ---- the lead's own claims, judged by the machine (the owner 2026-11-29: "who checks the reviewer?") ----
 export const LEAD_RULE_SINCE = '2026-11-28T20:00:00Z'; // lead runs before this predate the Expect/Detector lines

@@ -611,6 +611,8 @@ case "$1" in
     # Three or more items a session (the owner 2026-11-23, shift.md): each report records its own item's tokens and calls (the change since
     # this session's last report, so autograde's per-run cost bar still holds) under run id <run>#2, #3 …
     case "$2" in owner|owner-session*|claude|claude\ *) routine=owner ;; lead*) routine=lead ;; *) routine=shift ;; esac
+    # a slot's run id names the routine: a shift working a lead assignment may call itself "lead s1", it is still a shift (2026-12-09)
+    case "$run_id" in shift-*) routine=shift ;; esac
     # no slot (the lead, side sessions): one run id per Claude session, kept beside its mark, so a second report is #2 with its own
     # share, not the running total again under a new minute (2026-11-29: lead@1105 + lead@1106 were one session counted twice)
     mdir=""
