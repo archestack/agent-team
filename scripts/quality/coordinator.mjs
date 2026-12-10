@@ -581,7 +581,12 @@ export async function dispatch({ dry = false, nowMs = Date.now() } = {}) {
     }
     if (every('prune', 24 * 60, nowMs)) prune();
     // E4 backstop: the model-free digest when the supervisor's did not go out by 21:00 (R-20261130-8).
-    if (!offline() && every('eod-auto', 30, nowMs)) spawnSync('node', [join(Q, 'eod.mjs'), 'auto'], { encoding: 'utf8', timeout: 90e3 });
+    // Its outcome goes to the coordinator log: on 12-03 auto posted nothing from 14:00Z to 16:35Z (GitHub network errors) and the failure left no trace (R-20261203-19).
+    if (!offline() && every('eod-auto', 30, nowMs)) {
+      const r = spawnSync('node', [join(Q, 'eod.mjs'), 'auto'], { encoding: 'utf8', timeout: 90e3 });
+      if (r.status !== 0) log(`eod auto failed (${r.error ? r.error.message : `exit ${r.status}`}): ${String(r.stderr ?? '').trim().slice(0, 300)}`);
+      else if (r.stdout?.trim()) log(String(r.stdout).trim().slice(0, 200));
+    }
     if (!offline()) await pushBoard({ ...flow(snapshot(Date.now())), sessions: (() => { try { return boardList(); } catch { return []; } })() }, nowMs);
     if (!offline()) await pushSessions();
   });

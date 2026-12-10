@@ -98,13 +98,15 @@ export function staleClaims(tasksText, nowMs) {
 export function expectations(nowMs, root, { runs = readJsonl('runs.jsonl'), probes = readJsonl('health-probe.jsonl'), eod = readJsonl('eod.jsonl'), reviews = readJsonl('reviews.jsonl') } = {}) {
   const ids = [...read(root, 'EXPECTATIONS.md').matchAll(/^## (E\d+) .*<!-- cadence: (daily|weekly|none) -->/gm)].map((m) => ({ id: m[1], cadence: m[2] }));
   const working = (r) => r.routine !== 'supervisor' && r.result !== 'no-change';
+  let eodDaysOk = () => false; // set below once the per-day flags are known
   const citedIn = (hours) => {
     const set = new Set();
     // E3 (everyone's work is known: stale claims, per-seat activity) is what the supervisor does each cycle (it grades every seat's runs and hands back stale claims), and its runs never count as working: so its own done run that cites E3 is the claim (R-20261129-6; 43 citations in 7 days, 5 of them the supervisor's)
     const cites = (x) => working(x) || (x.routine === 'supervisor' && x.result === 'done');
     for (const r of runs.filter((x) => cites(x) && Date.parse(x.at) >= nowMs - hours * 36e5 && Date.parse(x.at) <= nowMs)) for (const m of String(r.did ?? '').matchAll(/Advanced:\s*(E\d+(?:\s*,\s*E\d+)*)/gi)) for (const id of m[1].match(/E\d+/g)) if (working(r) || id === 'E3') set.add(id);
     // E4 (the end-of-day digest) is done by the supervisor, whose runs never count as claims: a digest posted inside the window is the proof (R-20261123-5)
-    if (eod.some((x) => Date.parse(x.at) >= nowMs - hours * 36e5 && Date.parse(x.at) <= nowMs)) set.add('E4');
+    // A digest is judged per local day, never by a sliding 24 h: one that goes out later than yesterday's (15:46Z, then 16:37Z) is still one per day (R-20261130-9, R-20261203-19). The 24 h window therefore cites E4 when neither day flag is raised.
+    if (eod.some((x) => Date.parse(x.at) >= nowMs - hours * 36e5 && Date.parse(x.at) <= nowMs) || (hours <= 24 && eodDaysOk())) set.add('E4');
     // E5 (self-evaluation every 12 h) is the supervisor's own evolve cycle, which cannot cite itself (supervisor runs never count): a review cycle logged inside the window is the proof; the audit still flags missing cycles (R-20261202-14)
     if (reviews.some((x) => Date.parse(x.at) >= nowMs - hours * 36e5 && Date.parse(x.at) <= nowMs)) set.add('E5');
     return set;
@@ -113,11 +115,14 @@ export function expectations(nowMs, root, { runs = readJsonl('runs.jsonl'), prob
   const runDays = new Set(runs.filter(working).map((r) => day(Date.parse(r.at))));
   const sentDays = new Set(eod.map((x) => x.day));
   const yesterday = day(nowMs - 864e5);
+  const eodYesterdayMissed = runDays.has(yesterday) && !sentDays.has(yesterday) && eod.length > 0;
+  const eodTodayLate = runDays.has(day(nowMs)) && !sentDays.has(day(nowMs)) && new Date(nowMs).getHours() >= LIMITS.eodLateHour && eod.length > 0;
+  eodDaysOk = () => !eodYesterdayMissed && !eodTodayLate && (sentDays.has(yesterday) || sentDays.has(day(nowMs)));
   const lastProbe = probes.at(-1);
   return {
     ids, cited24: citedIn(LIMITS.expectWindowH), cited7d: citedIn(168), working24: runs.filter((r) => working(r) && Date.parse(r.at) >= nowMs - 864e5 && Date.parse(r.at) <= nowMs).length,
     probeAgeMin: lastProbe ? Math.round((nowMs - Date.parse(lastProbe.at)) / 6e4) : null, probeFailing: probes.slice(-2).length === 2 && probes.slice(-2).every((x) => !x.ok) ? probes.at(-1).failing : [],
-    eodYesterdayMissed: runDays.has(yesterday) && !sentDays.has(yesterday) && eod.length > 0, eodTodayLate: runDays.has(day(nowMs)) && !sentDays.has(day(nowMs)) && new Date(nowMs).getHours() >= LIMITS.eodLateHour && eod.length > 0, eodEver: eod.length > 0,
+    eodYesterdayMissed, eodTodayLate, eodEver: eod.length > 0,
   };
 }
 
