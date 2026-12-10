@@ -1274,6 +1274,17 @@ ok('review: a bet is judged from the recorded 12 h snapshots, made comparable ac
   const pit = QM.effPair('prompt_kb', w, { from: w.to, to: '2026-11-15T00:00:00.000Z' }, []);
   return perSession === 220 && counts === 2 && point === 28 && few === null && outside === null && pit[0] === null && pit[1] === null;
 })());
+ok('review: a bet whose week has a hole in its snapshots (box off for days) gets no verdict, not a verdict on the outage (R-20261209-4)', (() => {
+  const w = { from: '2026-11-01T00:00:00.000Z', to: '2026-11-08T00:00:00.000Z' };
+  const wa = { from: '2026-11-08T00:00:00.000Z', to: '2026-11-15T00:00:00.000Z' };
+  const day = (d, o) => ({ at: `2026-11-${String(d).padStart(2, '0')}T06:00:00.000Z`, hours: 12, sessions: 10, judged: 10, expect_open: 1, ...o });
+  const before = [1, 2, 3, 4].map((d) => day(d));
+  const whole = [8, 9, 10, 11].map((d) => day(d, { expect_open: 2 }));
+  const holed = [day(8, { expect_open: 2 }), day(9, { expect_open: 2 }), day(12, { expect_open: 9 }), day(13, { expect_open: 9 })];
+  const good = QM.effPair('expect_open', w, wa, [...before, ...whole]);
+  const bad = QM.effPair('expect_open', w, wa, [...before, ...holed]);
+  return good[0] === 1 && good[1] === 2 && bad[0] === null && bad[1] === null && QM.hasHole(wa, holed) && !QM.hasHole(wa, whole);
+})());
 ok('review: a week with no transcripts is no data, not a no-op share of 0; today\'s prompt size is not last week\'s (both were KEEP)', (() => {
   writeFileSync(join(mtick, 'archestack-autopilot-20m.json'), JSON.stringify({ runs: [-6, -5, -4, -3, 1, 2, 3, 4].map((d, i) => ({ sessionId: `gone-${i}`, startedAt: new Date(t0 + d * day).toISOString(), endedAt: new Date(t0 + d * day + 6e5).toISOString(), status: 'done' })) }));
   put('proposals.jsonl', ['eff_noop_share', 'eff_prompt_kb'].map((metric, i) => ({ at: ago(24 * 8), commit: `rv${i}`, since: new Date(t0).toISOString(), metric, direction: 'down', hypothesis: 'h', status: 'open' })));

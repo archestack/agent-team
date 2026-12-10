@@ -120,8 +120,16 @@ export function fromSnapshots(key, w, snaps = readJsonl('effectiveness.jsonl')) 
   const total = xs.reduce((t, x) => t + wt(x), 0);
   return total ? xs.reduce((t, x) => t + x[key] * wt(x), 0) / total : null;
 }
+// A window with a hole in its snapshots (the box was off: 2026-11-30 to 12-02 and 12-04 to 12-09, 3 sessions where 12 h normally holds 30) measures the outage, not the change:
+// R-20261209-4 and -5 sent back two harmless bets (9a7cef4 only adds E3 to the cited set) because the after week held such a hole. No verdict then (R-20261209-4).
+export const MAX_SNAPSHOT_GAP_H = 30;
+export const hasHole = (w, snaps = readJsonl('effectiveness.jsonl')) => {
+  const at = snaps.filter((x) => x.at >= w.from && x.at < w.to).map((x) => Date.parse(x.at)).sort((x, y) => x - y);
+  return at.some((t, i) => i > 0 && t - at[i - 1] > MAX_SNAPSHOT_GAP_H * 36e5);
+};
 /** Before and after of an eff_* bet, both from the same source. */
 export function effPair(key, wb, wa, snaps = readJsonl('effectiveness.jsonl')) {
+  if (hasHole(wb, snaps) || hasHole(wa, snaps)) return [null, null];
   const [sb, sa] = [fromSnapshots(key, wb, snaps), fromSnapshots(key, wa, snaps)];
   if (sb !== null && sa !== null) return [sb, sa];
   return POINT_IN_TIME.has(key) ? [null, null] : [live(key, wb), live(key, wa)];
@@ -170,7 +178,7 @@ export function proposalDecisions() {
     }
     const [before, after] = pr.metric.startsWith('eff_') ? effPair(pr.metric.slice(4), wb, wa) : [fn(gradesIn(wb.from, wb.to), runsIn(wb.from, wb.to), wb), fn(gradesIn(wa.from, wa.to), runsIn(wa.from, wa.to), wa)];
     if (before === null || after === null || before === undefined || after === undefined) {
-      out.push({ ...pr, verdict: 'TOO-LITTLE-DATA', line: `TOO-LITTLE-DATA ${pr.commit} ${pr.metric} (before ${before}, after ${after}${pr.metric.startsWith('eff_') ? `; needs ${MIN_SNAPSHOTS} recorded 12 h snapshots in each week` : ''})` });
+      out.push({ ...pr, verdict: 'TOO-LITTLE-DATA', line: `TOO-LITTLE-DATA ${pr.commit} ${pr.metric} (before ${before}, after ${after}${pr.metric.startsWith('eff_') ? `; needs ${MIN_SNAPSHOTS} recorded 12 h snapshots in each week, none more than ${MAX_SNAPSHOT_GAP_H} h apart` : ''})` });
       continue;
     }
     const better = pr.direction === 'up' ? after >= before : after <= before;
